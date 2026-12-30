@@ -8,6 +8,37 @@ Everything is built on [the stack](AGENTS.md#the-stack): Node 26, pnpm, VibeLang
 
 The default branch is `develop`. Open contribution pull requests against `develop`.
 
+### Before opening a PR
+
+- Link a maintainer request or approved Eliza story, or reproduce a defect
+  through a supported entry point. Include [evidence](#evidence) before opening.
+- Search for related work before starting and again before submitting. Update
+  your existing PR whenever possible. If 100 cases expose the same plugin
+  pagination bug, fix it once and cover the cases in that PR. Keep unrelated
+  work separate.
+- Check your open PRs before submitting. The hard limit is **50 open PRs per
+  author in this repository, including drafts**. At 50, work through the queue
+  before opening another. This applies to regular contributors regardless
+  of past merges. Only organization owners and members, maintainers and
+  others with repository write access are exempt from this cap.
+  The repository closes new PRs over the limit. It leaves older PRs open.
+- Agents must follow the instructions on `develop` and, for Slop submissions,
+  the [Slop contributor workflow](https://slop.cash/contribute/SKILL.md).
+  Custom submission prompts and scheduled PR loops are prohibited. Do not
+  use parallel agents to flood the queue.
+- Address review feedback promptly on the same PR or close it if you cannot
+  finish. If a closure looks wrong, ask a maintainer to reconsider on the
+  closed PR. Do not resubmit the same work.
+
+Maintainers may close duplicates, split or over-limit submissions, abandoned
+work and PRs that bypass these rules. Slopbot can debit 30 Points for confirmed
+spam or 10 for a clear violation of a quoted project rule. This requires
+authorized automatic closure and an eligible non-maintainer's authenticated
+Slop record for that PR. Neither delay nor closure alone costs Points.
+To appeal a Slopbot finding, comment `/slopbot appeal` on the PR.
+
+### Verification
+
 - Verify through the application's normal entry points that the top-level
   stories, rules, and Quint models are fully implemented and integrated.
   Keep every change in exact agreement with them. Cite the relevant stories
@@ -64,12 +95,11 @@ Include the first three fields for every PR and each remaining field when its
 change type applies. Use substantive output or inspectable links and remove
 credentials and private data. Update evidence when a new revision affects the
 result. For Slop.cash submissions, include `Made via @slopdotcash` and record
-the opened PR using the [Slop.cash contributor workflow](https://slop.cash/contribute/SKILL.md).
+the opened PR using the contributor workflow above.
 
 Maintainers close PRs that fail to show a useful change. This includes added
 complexity for highly unlikely paths without evidence that supported use can
-reach the path and that it matters. Slop.cash deducts Points from eligible
-signed submissions when its published closure and Points policy applies.
+reach the path and that it matters.
 
 ## The monorepo
 
@@ -118,7 +148,7 @@ the UI stories and the design theme before analysis reads their outputs.
 
 ## Changing the tools
 
-Eliza's vendored toolchain incorporates upstream changes through [Vibestack `dd8236fb`](https://github.com/lalalune/vibestack/commit/dd8236fbba7c004b5da1c653789c58b223c6c42d) (0.3.5: multi-target support in `vibestack/targets/`, PRs #364–#393 engine/tooling/remote/qa/studio audit, perf, and CI fixes, `CHROME` passthrough, and `explore` HTTP readiness; plus 0.3.4, [#356](https://github.com/lalalune/vibestack/pull/356) keeping a kind's instances out of LemmaScript, [#358](https://github.com/lalalune/vibestack/pull/358) path-stable spec order in the review guard, stateful external-service emulation in `vibestack/emulate/`, cached story-driven QA in `vibestack/qa/`, and shared secret redaction in `vibestack/redact.ts`, [#359](https://github.com/lalalune/vibestack/pull/359) dropping newly-gitignored untracked files from remote snapshots and `vsr npm run` script limits, [#361](https://github.com/lalalune/vibestack/pull/361) fixing the remote seal test ack race, and [#362](https://github.com/lalalune/vibestack/pull/362) deleting long-stopped boat sandboxes during `gc`; 0.3.2 brought kinds and instances, the Endpoint kind of [#327](https://github.com/lalalune/vibestack/pull/327), the remote boxes of [#330](https://github.com/lalalune/vibestack/pull/330), [#333](https://github.com/lalalune/vibestack/pull/333), [#334](https://github.com/lalalune/vibestack/pull/334) and [#336](https://github.com/lalalune/vibestack/pull/336); then the branded secrets of [#331](https://github.com/lalalune/vibestack/pull/331), the checked values of [#335](https://github.com/lalalune/vibestack/pull/335), the remounted component's current state of [#338](https://github.com/lalalune/vibestack/pull/338), the confirmed file digests of [#340](https://github.com/lalalune/vibestack/pull/340), the bound filers of [#341](https://github.com/lalalune/vibestack/pull/341), the Endpoint methods of [#342](https://github.com/lalalune/vibestack/pull/342), the secret egress of [#339](https://github.com/lalalune/vibestack/pull/339), the trace receipts of [#337](https://github.com/lalalune/vibestack/pull/337), the racily clean digests of [#344](https://github.com/lalalune/vibestack/pull/344) and the remote fixes of [#343](https://github.com/lalalune/vibestack/pull/343) and [#345](https://github.com/lalalune/vibestack/pull/345), the docs selftest's own Turbo cache of [#346](https://github.com/lalalune/vibestack/pull/346), the nested-repository-safe `clean`, `doctor --install`, every agent's worktree hook and the workspace-root repair of [#348](https://github.com/lalalune/vibestack/pull/348), the release of [#350](https://github.com/lalalune/vibestack/pull/350), the box's Turbo cache link of [#352](https://github.com/lalalune/vibestack/pull/352) and Studio's surrogate-safe labels of [#349](https://github.com/lalalune/vibestack/pull/349), the declared declassify results of [#351](https://github.com/lalalune/vibestack/pull/351), and the release of [#354](https://github.com/lalalune/vibestack/pull/354), whose `doctor --install` says how to get Dafny on Linux arm64), except what only upstream's own repository uses: its template app, but for the workspace file whose overrides `upgrade` and `link` give a workspace root (`vibestack/template/pnpm-workspace.yaml`), its device command, `create-vibestack`, the site, the examples' Cloudflare deployments and its Turborepo task graph.
+Eliza's vendored toolchain incorporates upstream changes through [VibeStack 0.4.6](https://github.com/SlopDotCash/vibestack/releases/tag/v0.4.6). The import includes story links, branch-aware QA receipts and the Studio story inspector. Earlier imports (0.3.5: multi-target support in `vibestack/targets/`, PRs #364–#393 engine/tooling/remote/qa/studio audit, perf, and CI fixes, `CHROME` passthrough, and `explore` HTTP readiness; plus 0.3.4, [#356](https://github.com/lalalune/vibestack/pull/356) keeping a kind's instances out of LemmaScript, [#358](https://github.com/lalalune/vibestack/pull/358) path-stable spec order in the review guard, stateful external-service emulation in `vibestack/emulate/`, cached story-driven QA in `vibestack/qa/`, and shared secret redaction in `vibestack/redact.ts`, [#359](https://github.com/lalalune/vibestack/pull/359) dropping newly-gitignored untracked files from remote snapshots and `vsr npm run` script limits, [#361](https://github.com/lalalune/vibestack/pull/361) fixing the remote seal test ack race, and [#362](https://github.com/lalalune/vibestack/pull/362) deleting long-stopped boat sandboxes during `gc`; 0.3.2 brought kinds and instances, the Endpoint kind of [#327](https://github.com/lalalune/vibestack/pull/327), the remote boxes of [#330](https://github.com/lalalune/vibestack/pull/330), [#333](https://github.com/lalalune/vibestack/pull/333), [#334](https://github.com/lalalune/vibestack/pull/334) and [#336](https://github.com/lalalune/vibestack/pull/336); then the branded secrets of [#331](https://github.com/lalalune/vibestack/pull/331), the checked values of [#335](https://github.com/lalalune/vibestack/pull/335), the remounted component's current state of [#338](https://github.com/lalalune/vibestack/pull/338), the confirmed file digests of [#340](https://github.com/lalalune/vibestack/pull/340), the bound filers of [#341](https://github.com/lalalune/vibestack/pull/341), the Endpoint methods of [#342](https://github.com/lalalune/vibestack/pull/342), the secret egress of [#339](https://github.com/lalalune/vibestack/pull/339), the trace receipts of [#337](https://github.com/lalalune/vibestack/pull/337), the racily clean digests of [#344](https://github.com/lalalune/vibestack/pull/344) and the remote fixes of [#343](https://github.com/lalalune/vibestack/pull/343) and [#345](https://github.com/lalalune/vibestack/pull/345), the docs selftest's own Turbo cache of [#346](https://github.com/lalalune/vibestack/pull/346), the nested-repository-safe `clean`, `doctor --install`, every agent's worktree hook and the workspace-root repair of [#348](https://github.com/lalalune/vibestack/pull/348), the release of [#350](https://github.com/lalalune/vibestack/pull/350), the box's Turbo cache link of [#352](https://github.com/lalalune/vibestack/pull/352) and Studio's surrogate-safe labels of [#349](https://github.com/lalalune/vibestack/pull/349), the declared declassify results of [#351](https://github.com/lalalune/vibestack/pull/351), and the release of [#354](https://github.com/lalalune/vibestack/pull/354), whose `doctor --install` says how to get Dafny on Linux arm64), except what only upstream's own repository uses: its template app, but for the workspace file whose overrides `upgrade` and `link` give a workspace root (`vibestack/template/pnpm-workspace.yaml`), its device command, `create-vibestack`, the site, the examples' Cloudflare deployments and its Turborepo task graph.
 Eliza also carries its product-specific proof rendering, positive guard probes, check phase reporting,
 and workspace and CI integration, and spec companions: `specCompanions` in the root `package.json`,
 read by `specCompanionPaths`, `areaDirs` and `codeDirs` (`vibestack/util.ts`), `mirrorGen`'s owner
@@ -415,7 +445,7 @@ other spec cache entries. The check computes its own keys and recomputes a
 missing or unreadable result.
 
 Turborepo caches `gen`, `build`, `typecheck`, tests, selftest and lint according
-to `turbo.json`. When a legacy generation config excludes proof paths, the
+to `turbo.json`. When a generation config excludes proof paths, the
 task entry point includes the spec ownership layout and any Markdown under
 those proof-named directories in the generation key. Dependent task keys
 follow these changes. The task entry point fingerprints Node, VibeLang, Dafny, Z3

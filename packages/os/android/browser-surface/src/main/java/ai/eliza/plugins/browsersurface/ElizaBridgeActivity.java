@@ -1,3 +1,4 @@
+// spec/os/android/bridge.md, "Story: Keep my app's page alive and honest through its Activity's life"
 package ai.eliza.plugins.browsersurface;
 
 import android.os.Bundle;
@@ -46,6 +47,7 @@ public class ElizaBridgeActivity extends BridgeActivity {
             @Override
             public boolean onRenderProcessGone(
                     WebView view, RenderProcessGoneDetail detail) {
+                if (rendererGone) return true;
                 rendererGone = true;
                 onRendererGone();
                 if (view.getParent() instanceof ViewGroup) {

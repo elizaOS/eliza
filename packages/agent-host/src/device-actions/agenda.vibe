@@ -16,6 +16,11 @@ module node {
     kind: Schema.Literals(["read_agenda", "reply"]),
   })), { onExcessProperty: "error" })
   const capability = "calendar.agenda-read.v1"
+  const calendarAgendaCuePattern = /\b(?:agenda|schedule|calendar|itinerary|events?|meetings?|appointments?|plans?|bookings?|busy|free|available|availability|open\s+slots?|conflicts?|anything\s+(?:on|planned|scheduled|booked|happening))\b|\bwhat(?:'s|\u2019s|\s+is)\s+(?:on|happening|scheduled|planned|booked|coming\s+up|left|next|for\s+(?:today|this\s+day|the\s+day)|my\s+(?:day|agenda|schedule))\b|\bwhat\s+(?:do\s+i\s+have|have\s+i\s+got)\b|\b(?:read|show|check|tell|list|see|view|summarize|overview|go\s+over|run\s+through)\b[^.!?\n]{0,40}\b(?:day|today|tomorrow|yesterday|morning|afternoon|evening|date|open|this|displayed|selected|on\s+screen)\b|\b(?:this\s+day|day\s+i\s+have\s+open|displayed\s+day|selected\s+day|my\s+day|on\s+for\s+today|do\s+i\s+have\s+(?:anything|any|a\s+meeting|an\s+appointment|plans)|am\s+i\s+(?:free|busy)|how(?:'s|\u2019s|\s+is|\s+does)\s+(?:my\s+day|today|this\s+day))\b/iu
+
+  export function mayAskForCalendarAgenda(text: string): boolean {
+    return calendarAgendaCuePattern.test(text)
+  }
 
   export function agendaOffer(runtime: AgentRuntime): TurnOffer {
     return async (turn: DeviceTurn) => {
@@ -27,6 +32,7 @@ module node {
       const calendarAgendaSource = source.value
       const { observation } = readTurnContext(message)
       if (observation?.view !== "calendar" || observation.sensitive || observation.calendarDay === undefined) return undefined
+      if (!mayAskForCalendarAgenda(message.content.text)) return undefined
       const enrolled = await Effect.runPromise(enrollment(runtime.adapter))
       if (!enrolled.bridge.devices.some(({ id, capabilities }) => id === turn.by.connector && capabilities.includes(capability))) return undefined
       const { date, timeZone } = observation.calendarDay
@@ -61,4 +67,4 @@ module node {
   }
 }
 
-export { agendaOffer } from node
+export { agendaOffer, mayAskForCalendarAgenda } from node

@@ -157,7 +157,7 @@ public enum LocalInferenceCoordinatorError: Error, LocalizedError, Sendable, Equ
     }
 }
 
-/// Unified `@MainActor` facade coordinating the SHA-256 GGUF catalog, resumable downloads,
+/// `@MainActor` facade coordinating the SHA-256 GGUF catalog, resumable downloads,
 /// Apple Metal `llama.cpp` inference, streaming cancellation, embeddings, and memory-pressure unloading.
 @MainActor
 public final class LocalInferenceCoordinator {
@@ -192,6 +192,11 @@ public final class LocalInferenceCoordinator {
     /// Identifier of the currently loaded concurrent on-device PII model (e.g. `nym-pii-multilingual-small`), if any.
     public var activePiiModelId: String? {
         loadedPiiInfo?.modelId
+    }
+
+    /// True only while the on-device PII detector model is actively loaded in memory.
+    public var isPiiLoaded: Bool {
+        loadedPiiInfo != nil
     }
 
     public init(

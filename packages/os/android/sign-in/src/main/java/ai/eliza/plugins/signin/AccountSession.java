@@ -26,7 +26,7 @@ public final class AccountSession {
   private final DeviceCredentialStore store;
   private final DeviceKeyClient client;
   private Tokens tokens;
-  private CompletableFuture<Void> inFlight;
+  private CompletableFuture<Tokens> inFlight;
 
   public AccountSession(DeviceCredentialStore store, DeviceKeyClient client) {
     this.store = store;
@@ -35,12 +35,19 @@ public final class AccountSession {
 
   public synchronized boolean grant(Account account, String accessToken, String refreshToken, long accessExpiresAt) {
     if (!store.grantSession(account, accessExpiresAt) || !(store.session() instanceof Session.Held held)) return false;
+    forget();
     tokens = new Tokens(held.version(), accessToken, refreshToken);
     return true;
   }
 
-  public synchronized void drop() {
+  private void forget() {
+    if (inFlight != null) inFlight.complete(null);
+    inFlight = null;
     tokens = null;
+  }
+
+  public synchronized void drop() {
+    forget();
     store.dropSession();
   }
 
@@ -49,13 +56,13 @@ public final class AccountSession {
   }
 
   public String accessToken() {
-    CompletableFuture<Void> mine = null, theirs = null;
+    CompletableFuture<Tokens> mine = null, theirs = null;
     Tokens refreshing = null;
     synchronized (this) {
       SessionRead read = store.readSession();
       switch (read) {
         case USABLE -> { return bound(); }
-        case NONE -> { tokens = null; return null; }
+        case NONE -> { forget(); return null; }
         case AWAIT_REFRESH -> theirs = inFlight;
         case START_REFRESH -> {
           mine = inFlight = new CompletableFuture<>();
@@ -79,31 +86,37 @@ public final class AccountSession {
     } else {
       finish(mine, new RefreshAnswer.Unanswered(), refreshing);
     }
-    synchronized (this) { return store.sessionUsable() ? bound() : null; }
+    return await(mine);
   }
 
-  private synchronized void finish(CompletableFuture<Void> mine, RefreshAnswer answer, Tokens next) {
-    store.refreshAnswered(answer);
+  private synchronized void finish(CompletableFuture<Tokens> mine, RefreshAnswer answer, Tokens next) {
+    if (inFlight != mine) { mine.complete(null); return; }
+    inFlight = null;
+    if (store.refreshAnswered(answer) != DeviceCredentialStore.Outcome.ACCEPTED) { mine.complete(null); return; }
     tokens = next;
-    if (inFlight == mine) inFlight = null;
-    mine.complete(null);
+    mine.complete(next);
   }
 
-  private String await(CompletableFuture<Void> theirs) {
+  private String await(CompletableFuture<Tokens> theirs) {
+    Tokens refreshed;
     try {
-      theirs.get(WAIT_MS, TimeUnit.MILLISECONDS);
+      refreshed = theirs.get(WAIT_MS, TimeUnit.MILLISECONDS);
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
       return null;
     } catch (ExecutionException | TimeoutException unfinished) {
       return null;
     }
-    synchronized (this) { return store.sessionUsable() ? bound() : null; }
+    synchronized (this) { return refreshed != null && refreshed == tokens && store.sessionUsable() ? bound() : null; }
+  }
+
+  // spec/os/signIn/credential.md, "Story: Sign out or reset cleanly"
+  synchronized void forgetRetired() {
+    if (tokens != null && (!(store.session() instanceof Session.Held held) || held.version() != tokens.version())) forget();
   }
 
   private String bound() {
-    if (tokens != null && store.session() instanceof Session.Held held && held.version() == tokens.version()) return tokens.access();
-    tokens = null;
-    return null;
+    forgetRetired();
+    return tokens == null ? null : tokens.access();
   }
 }

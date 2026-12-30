@@ -417,9 +417,9 @@ public struct ElizaLocalVoiceDownloadProgress: Codable, Sendable, Equatable {
     }
 }
 
-// MARK: - Unified Manager Actor (`ElizaLocalVoiceManager`)
+// MARK: - Manager Actor (`ElizaLocalVoiceManager`)
 
-/// Unified `actor` coordinating on-device Kokoro-82M / Paradee-8M neural TTS,
+/// `actor` coordinating on-device Kokoro-82M / Paradee-8M neural TTS,
 /// Apache-2.0 Misaki G2P lexicon compilation, Silero VAD v5, SHA-256 verified downloads,
 /// voice hot-swapping, wideband previews, and automatic registration with `OnDeviceVoiceEngine`.
 public actor ElizaLocalVoiceManager {

@@ -1,5 +1,4 @@
 // spec/os/voice/microphone.md, "Story: Share the microphone between live capture and dictation"
-// Copied from eliza-develop plugins/plugin-local-inference/native/android/src/main/java/ai/eliza/voice/LiveCaptureAdmission.java
 package ai.eliza.voice;
 
 import java.util.Collection;

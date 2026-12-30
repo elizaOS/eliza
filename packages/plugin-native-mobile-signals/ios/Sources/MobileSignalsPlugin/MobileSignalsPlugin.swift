@@ -1,7 +1,7 @@
 /**
  * Bridges iOS device, permission, Screen Time, notification, and health state
  * into the Capacitor MobileSignals contract. Protected HealthKit APIs remain
- * unreachable unless the canonical native build marker explicitly enables
+ * unreachable unless the native build marker explicitly enables
  * the capability.
  */
 import Foundation
@@ -243,7 +243,7 @@ public class MobileSignalsPlugin: CAPPlugin, CAPBridgedPlugin {
     /// background delivery is not user-actionable; the foreground monitoring
     /// path already works. We log and move on.
     ///
-    /// The canonical native build marker blocks this entire path for builds
+    /// The native build marker blocks this entire path for builds
     /// that do not carry HealthKit. The first sample remains a defensive probe
     /// for a signed-build mismatch, so one entitlement diagnostic replaces a
     /// warning for every sample type.
@@ -503,7 +503,7 @@ public class MobileSignalsPlugin: CAPPlugin, CAPBridgedPlugin {
                 capture = NotificationPermissionCapture(
                     status: "not-determined",
                     canRequest: true,
-                    reason: "Allow notifications when LifeOps needs to remind or prompt you."
+                    reason: "Allow notifications when Eliza needs to remind or prompt you."
                 )
             @unknown default:
                 capture = NotificationPermissionCapture(

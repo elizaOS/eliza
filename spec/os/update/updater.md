@@ -3,8 +3,8 @@
 The system updater is the privileged app in the image that installs OS
 updates through Android's A/B update engine, for one enrolled device and one
 candidate at a time. This machine is its durable journal
-(`packages/os/aosp/system-updater/src/ai/eliza/systemupdater/UpdateJournal.java`
-on develop) and the decisions its single job makes around it
+(`packages/os/aosp/system-updater/src/ai/eliza/systemupdater/UpdateJournal.java`)
+and the decisions its single job makes around it
 (`UpdateRunner.java`, `UpdateChannel.java`, `PackageVerifier.java`,
 `EngineInstaller.java`). The shell writes each journal state atomically and
 reads it back before it calls Android, so a process death never repeats an
@@ -265,10 +265,10 @@ withdrawal recorded by this updater is recovered the same way if the source
 build is running after a restart (`reconciledPhase` maps a persisted
 `RebootReady` with `withdrawn` in a later boot to `RecoveryIntent`).
 
-An upgrade keeps an exact withdrawal already recorded by the previous
-updater. That legacy hold requires a fresh recovery decision in the original
+An upgrade keeps an exact withdrawal already recorded without a recovery
+intent. That unscoped hold requires a fresh recovery decision in the original
 boot. If the source is running in a later boot without a persisted recovery
-intent, the updater shell routes that legacy hold to review with an unknown
+intent, the updater shell routes that hold to review with an unknown
 outcome.
 
 Finishing a superseded build requires the normal idle conditions,
@@ -380,6 +380,44 @@ pure val eval_witness_sometimesDifferentUpdateAfterOwnerRecovery = (
   ("verify", installedRelease, ownerSuccessor, "d2"),
   ("applyIntent", "boot2", EngineIdle, idlePhone, ownerSuccessorOffer),
   ("applyAccepted", "boot2"), ("completedApply", "boot2", 0))
+```
+
+### An owner's withdrawal ends with the source build kept once the engine's reset returns
+
+After a signed withdrawal is recorded, the updater writes its recovery
+intent and calls the engine's reset; the reset is assumed to return, with
+the engine idle while the source build runs. The journal then reaches
+`SourceRetained`. A retained withdrawal without a recovery
+intent written with it also assumes the owner
+gives the fresh signed recovery decision in the original boot while the
+phone and the engine allow it. Only a restart before that settles it otherwise: booting
+the withdrawn candidate is `Complete`, and an unreadable boot or an
+unreadable or unexpected build is `Unknown`, for review. A withdrawn candidate is never left waiting for a
+restart that will not come.
+
+```quint
+pure val fair_ownerRecoveryIntent = "weak"
+pure val fair_confirmOwnerRecovery = "weak"
+pure def leadsToRecoverySettled(s: SystemUpdate, later: SystemUpdate): bool =
+  (s.withdrawn and (s.phase == RebootReady or s.phase == RecoveryIntent)) implies
+    (later.phase == SourceRetained or later.phase == Complete or later.phase == Unknown)
+```
+
+### A held restart is requested once the phone, the engine and the offer or a finish decision allow it again and again
+
+An applied candidate that is not withdrawn is never held for ever by a
+journal state: if the phone is idle, the engine reports
+`UPDATED_NEED_REBOOT` and the channel offers the exact candidate, or a newer
+build that a valid, unspent finish decision names, again and again, the
+restart intent is written. Otherwise only the owner's withdrawal or another
+boot's verdict (`Complete` or `Unknown`) ends the hold.
+
+```quint
+pure val fair_rebootIntent = "strong"
+pure val fair_ownerRebootIntent = "strong"
+pure def leadsToRestartRequested(s: SystemUpdate, later: SystemUpdate): bool =
+  (s.phase == RebootReady and not(s.withdrawn)) implies
+    (later.phase == RebootIntent or later.withdrawn or later.phase == Complete or later.phase == Unknown)
 ```
 
 ### After a restart the journal follows the booted build, and an unknown outcome is never replayed

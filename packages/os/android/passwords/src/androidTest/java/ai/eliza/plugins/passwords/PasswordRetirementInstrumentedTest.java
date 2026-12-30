@@ -1,5 +1,6 @@
 package ai.eliza.plugins.passwords;
 
+import ai.eliza.plugins.securestore.nativeonly.PaymentCardVaultStore;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -15,6 +16,111 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public final class PasswordRetirementInstrumentedTest {
+  // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"
+  @Test public void cardAdmissionBindsBothMonitorsToTheEntireWrite() throws Exception {
+    var access = PasswordVaultAccess.get(InstrumentationRegistry.getInstrumentation().getTargetContext());
+    Object owner = new Object();
+    access.lock();
+    long ticket = access.begin();
+    assertTrue(access.complete(ticket, true));
+    AtomicInteger writes = new AtomicInteger();
+    try {
+      access.useEditorCards(ticket, owner, () -> {
+        assertTrue(Thread.holdsLock(access) && Thread.holdsLock(owner));
+        return true;
+      }, store -> {
+        assertTrue(Thread.holdsLock(access) && Thread.holdsLock(owner));
+        return writes.incrementAndGet();
+      });
+      try {
+        access.useEditorCards(ticket, owner, () -> { throw new IllegalStateException(); }, store -> writes.incrementAndGet());
+        fail("Unavailable owner admitted");
+      } catch (PasswordVaultAccess.Locked expected) {}
+      long replacement = access.begin();
+      assertTrue(access.complete(replacement, true));
+      try {
+        access.useEditorCards(ticket, owner, () -> true, store -> writes.incrementAndGet());
+        fail("Old ticket admitted");
+      } catch (PasswordVaultAccess.Locked expected) {}
+      assertEquals(1, writes.get());
+    } finally { access.lock(); }
+  }
+
+  // spec/os/android/passwords/vault.md, "A card security code is kept, asked for and filled only when the host opts in"
+  @Test public void anOlderCardFileThatMayHoldCodesIsDeletedOnlyAfterItsMove() throws Exception {
+    var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+    var custody = context.getSharedPreferences("eliza.passwords.custody-test", android.content.Context.MODE_PRIVATE);
+    String alias = "eliza.older-cards-test." + java.util.UUID.randomUUID();
+    var root = new java.io.File(context.getNoBackupFilesDir(), alias);
+    var older = new PaymentCardVaultStore(root, alias, new byte[]{1}, null, true);
+    try {
+      older.saveCard(null, new PaymentCardVaultStore.CardInput("Synthetic", "4532148803436464", "", 5, 2099, "",
+        "737", null, null, null, null, null, null, null, null, null));
+      PasswordVaultAccess.retireOlderCards(custody, alias, false, older);
+      assertTrue("Cards still waiting to move stay", older.exists());
+      assertTrue(custody.edit().putBoolean(alias, true).commit());
+      PasswordVaultAccess.retireOlderCards(custody, alias, true, older);
+      assertTrue("A host that keeps codes keeps the file", older.exists());
+      assertTrue(custody.edit().putBoolean(alias + PasswordVaultAccess.CARDS_MOVED_WITHOUT_CODES, true).commit());
+      PasswordVaultAccess.retireOlderCards(custody, alias, false, older);
+      assertTrue("A file rewritten before its move stays", older.exists());
+      assertTrue(custody.edit().remove(alias + PasswordVaultAccess.CARDS_MOVED_WITHOUT_CODES).commit());
+      PasswordVaultAccess.retireOlderCards(custody, alias, false, older);
+      assertFalse(older.exists());
+      var keys = java.security.KeyStore.getInstance("AndroidKeyStore");
+      keys.load(null);
+      assertFalse(keys.containsAlias(alias + ".cards"));
+    } finally {
+      older.destroy();
+      custody.edit().clear().commit();
+      root.delete();
+    }
+  }
+
+  // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"
+  @Test public void lockNotificationIsWithdrawableAndCannotRetireAReplacement() throws Exception {
+    var instrumentation = InstrumentationRegistry.getInstrumentation();
+    var access = PasswordVaultAccess.get(instrumentation.getTargetContext());
+    AtomicInteger retired = new AtomicInteger();
+    AtomicInteger next = new AtomicInteger();
+    access.lock();
+    long first = access.begin();
+    assertTrue(access.complete(first, true));
+    try {
+      instrumentation.runOnMainSync(() -> {
+        access.onLocked(first, () -> {
+          assertSame(android.os.Looper.getMainLooper(), android.os.Looper.myLooper());
+          assertFalse(Thread.holdsLock(access));
+          retired.incrementAndGet();
+        });
+        var withdrawn = access.onLocked(first, () -> fail("Withdrawn notification delivered"));
+        synchronized (access) {
+          access.lock(first);
+          assertEquals(0, retired.get());
+        }
+        withdrawn.close();
+        long replacement = access.begin();
+        assertTrue(access.complete(replacement, true));
+        access.onLocked(replacement, next::incrementAndGet);
+        access.lock(first);
+        assertTrue(access.unlocked(replacement));
+      });
+      instrumentation.waitForIdleSync();
+      assertEquals(1, retired.get());
+      assertEquals(0, next.get());
+      assertTrue(access.unlocked());
+      long newest = access.begin();
+      assertTrue(access.complete(newest, true));
+      instrumentation.waitForIdleSync();
+      assertEquals(1, next.get());
+      assertTrue(access.unlocked(newest));
+      access.lockAndClose();
+      instrumentation.waitForIdleSync();
+      assertEquals(1, retired.get());
+      assertEquals(1, next.get());
+    } finally { access.lock(); }
+  }
+
   @Test public void queuedDeliveryRequiresTheOriginalTicketAndCurrentOwner() throws Exception {
     var context = InstrumentationRegistry.getInstrumentation().getTargetContext();
     var access = PasswordVaultAccess.get(context);

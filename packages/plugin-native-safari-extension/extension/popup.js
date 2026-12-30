@@ -15,6 +15,7 @@ async function loadStatus() {
   }
 }
 
+// spec/nativeSafariExtension/index.md, "Story: Capture allowed Safari pages while never reading blocked domains"
 async function getSnapshot() {
   const res = await ext.runtime.sendMessage({ type: "get_active_tab_context" });
   if (res?.ok === true && res.snapshot) return res.snapshot;

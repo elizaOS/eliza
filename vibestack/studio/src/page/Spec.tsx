@@ -9,7 +9,7 @@ import type { Component } from "../../../stories/emit.ts";
 import { ROLE_GLYPH_META } from "./componentsModel.ts";
 import {
   S, addRule, addStory, cssEscape, deleteSpec, doneEditing, dragging, editNode, editRule, editStory, failures, find, focusLater, graphOf,
-  keepMine, makeEditableItem, move, nudge, openComponent, openStateFocus, peekComponent, quoteBody, redraw, removeNode, retitle, reveal,
+  keepMine, makeEditableItem, move, nudge, openComponent, openPrototype, openStateFocus, peekComponent, quoteBody, redraw, removeNode, retitle, reveal,
   reviewCount, reviewOf, ruleBodyVisible, ruleChanged, setAllStoriesOpen, setDragging, setView, soleHeading, specLabel,
   storyChanged, stripQuote, structureVersion, takeTheirs, toggle, toggleRuleBody, ui, useStudioSelector, type EditableItem, type Working,
 } from "./studio.ts";
@@ -174,7 +174,7 @@ function ModelSummaryStrip({ spec, graph, failingCount }: { spec: Working; graph
       <span className="ml-auto font-medium">
         {failingCount > 0 ? <span className="text-destructive">✗ {failingCount} failing</span>
           : review > 0 ? <span className="text-warn">{review} to review</span>
-          : verdict === "Green" && totalRules > 0 ? <span className="text-ok">✓ {totalRules} proved</span>
+          : verdict === "Green" && totalRules > 0 ? <span className="text-ok">✓ {totalRules} rules checked</span>
           : totalRules > 0 ? <span className="text-muted-foreground tabular-nums">{totalRules} rules</span> : null}
       </span>
     </div>
@@ -225,7 +225,7 @@ function StoryTraceStrip({ spec, meta, review }: { spec: Working; meta: StoryMet
       {meta.tests.length > 0 && (
         <>
           <span aria-hidden>·</span>
-          <span>Tests: <span className="font-mono text-foreground">{meta.tests.map((t) => t.split("/").pop()).join(", ")}</span></span>
+          <span>Cited tests <span className="font-mono text-foreground">{meta.tests.map((t) => t.split("/").pop()).join(", ")}</span></span>
         </>
       )}
       {review && <span className="ml-auto text-warn">{review}</span>}
@@ -255,7 +255,7 @@ function StoryEditor({ id, story, review }: { id: string; story: Story; review: 
   return (
     <div data-edit className="flex flex-col gap-2 px-3 py-2.5">
       <div className="flex items-center gap-2">
-        <Input data-heading value={story.title} aria-label="Story: As a … I want …" placeholder="Story: As a … I want …" invalid={!story.title.trim()}
+        <Input data-story='spec/outline.md, "Story: Shape the outline"' data-quint="editStory" data-heading value={story.title} aria-label="Story: As a … I want …" placeholder="Story: As a … I want …" invalid={!story.title.trim()}
           className="h-9 flex-1 border-transparent bg-transparent px-1.5 text-base font-semibold shadow-none focus-visible:border-input focus-visible:bg-background"
           onChange={(e) => editStory(id, e.target.value, story.body)}
           onKeyDown={focusFirstTextarea} />
@@ -280,9 +280,11 @@ const StoryCard = memo(function StoryCard({ spec, was: _was, stories, story, s, 
   const drag = useDrag(id, "story", (k) => k === "story" || k === "rule");
   const unique = soleHeading(stories.map((x) => x.title.trim()), story.title.trim());
   const storyMeta = graph?.stories[key];
+  const prototypes = useStudioSelector(() => S.prototypes?.files);
+  const citation = spec.file + ', "' + story.title.trim() + '"';
 
   return (
-    <section data-uid={id} aria-label={story.title || "Rules"} {...drag.props}
+    <section data-story='spec/outline.md, "Story: Shape the outline"' data-quint="moveStory" data-uid={id} aria-label={story.title || "Rules"} {...drag.props}
       className={cn("mb-4 rounded-lg border border-border bg-card", (changed || editing) && "border-l-4 border-l-primary", drag.lifted && "opacity-40", drag.drop && DROP[drag.drop])}>
       {editing ? (
         <StoryEditor id={id} story={story} review={review} />
@@ -300,9 +302,9 @@ const StoryCard = memo(function StoryCard({ spec, was: _was, stories, story, s, 
             {mark && <Dot mark={mark} label={label} />}
             <span className="absolute top-1/2 right-2 flex -translate-y-1/2 items-center gap-0.5 rounded-md bg-card pl-1.5 opacity-0 transition-opacity duration-fast group-focus-within:opacity-100 group-hover:opacity-100">
               <IconButton name="edit" label="Edit story" onClick={() => editNode(id)} />
-              <IconButton name="plus" label="Add rule" onClick={() => addRule(spec, s)} />
+              <IconButton data-story='spec/outline.md, "Story: Group rules under stories"' data-quint="addRule" name="plus" label="Add rule" onClick={() => addRule(spec, s)} />
               <MoveMenu id={id} kind="story" />
-              <IconButton name="trash" label="Delete story and its rules" align="right" danger onClick={() => removeNode(id)} />
+              <IconButton data-story='spec/outline.md, "Story: Shape the outline"' data-quint="removeStory" name="trash" label="Delete story and its rules" align="right" danger onClick={() => removeNode(id)} />
             </span>
           </div>
           {story.body.trim() && (
@@ -310,6 +312,12 @@ const StoryCard = memo(function StoryCard({ spec, was: _was, stories, story, s, 
               <Markdown text={story.body} file={spec.file} />
             </div>
           )}
+          {prototypes?.filter((file) => file.stories?.includes(citation)).map((file) => (
+            <button type="button" key={file.file} className={cn(focusRing, "mb-2 ml-9 inline-flex items-center gap-1 rounded-sm text-xs text-primary hover:underline")}
+              onClick={() => openPrototype(file.file)} title={file.file}>
+              <Icon name="prototype" className="size-3" />Open prototype {file.title || file.file}
+            </button>
+          ))}
           <StoryTraceStrip spec={spec} meta={storyMeta} review={review} />
         </>
       )}
@@ -317,7 +325,7 @@ const StoryCard = memo(function StoryCard({ spec, was: _was, stories, story, s, 
         <ul className="m-0 flex list-none flex-col divide-y divide-border/50 border-t border-border/60 px-2 py-1">
           {story.rules.map((r, j) => <RuleItem key={r.id} spec={spec} was={spec.was} story={story} rule={r} r={j} byKey={byKey} ruleMeta={graph?.rules[ruleKey(story.title, r.title)]} />)}
           <li className="px-1 pt-1.5 pb-1">
-            <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={() => addRule(spec, s)}>
+            <Button data-story='spec/outline.md, "Story: Group rules under stories"' data-quint="addRule" variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground" onClick={() => addRule(spec, s)}>
               <Icon name="plus" className="size-3.5" />Rule
             </Button>
           </li>
@@ -365,7 +373,7 @@ const RuleItem = memo(function RuleItem({ spec, was: _was, story, rule, r, byKey
     : undefined;
 
   return (
-    <li data-uid={id} {...drag.props} onDoubleClick={(e) => { if ((e.target as Element).closest("[data-body]")) editNode(id); }}
+    <li data-story='spec/outline.md, "Story: Group rules under stories"' data-quint="moveRule" data-uid={id} {...drag.props} onDoubleClick={(e) => { if ((e.target as Element).closest("[data-body]")) editNode(id); }}
       className={cn("transition-colors duration-fast hover:bg-muted/20", changed && "border-l-2 border-l-primary pl-1", drag.lifted && "opacity-40", drag.drop && DROP[drag.drop])}>
       <div className="group relative flex min-h-9 items-center gap-1.5 px-2 py-1.5">
         <span aria-hidden className="cursor-grab text-muted-foreground opacity-0 transition-opacity duration-fast group-hover:opacity-60"><Icon name="grip" className="size-3.5" /></span>
@@ -393,7 +401,7 @@ const RuleItem = memo(function RuleItem({ spec, was: _was, story, rule, r, byKey
         <span className="absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-0.5 rounded-md bg-card pl-1.5 opacity-0 transition-opacity duration-fast group-focus-within:opacity-100 group-hover:opacity-100">
           <IconButton name="edit" label="Edit rule" onClick={() => editNode(id)} />
           <MoveMenu id={id} kind="rule" />
-          <IconButton name="trash" label="Delete rule" align="right" danger onClick={() => removeNode(id)} />
+          <IconButton data-story='spec/outline.md, "Story: Group rules under stories"' data-quint="removeRule" name="trash" label="Delete rule" align="right" danger onClick={() => removeNode(id)} />
         </span>
       </div>
 
@@ -432,7 +440,7 @@ function RuleEditor({ id, rule, role }: { id: string; rule: Rule; role: RuleRole
     <div data-edit className="flex flex-col gap-2.5">
       <div className="flex items-center gap-2">
         <RuleGlyph role={role} />
-        <Input data-heading value={rule.title} aria-label="One checkable sentence" placeholder="One checkable sentence" invalid={!rule.title.trim()}
+        <Input data-story='spec/outline.md, "Story: Group rules under stories"' data-quint="editRule" data-heading value={rule.title} aria-label="One checkable sentence" placeholder="One checkable sentence" invalid={!rule.title.trim()}
           className="h-8 flex-1 border-transparent bg-transparent px-1.5 text-sm font-semibold shadow-none focus-visible:border-input focus-visible:bg-background"
           onChange={(e) => editRule(id, e.target.value, items)}
           onKeyDown={focusFirstTextarea} />
@@ -463,7 +471,7 @@ function RuleEditor({ id, rule, role }: { id: string; rule: Rule; role: RuleRole
         <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => { set([...items, makeEditableItem(true, "")]); focusLater(`[data-uid="${cssEscape(id)}"] textarea[aria-label="Quint"]:last-of-type`); }}><Icon name="plus" className="size-3.5" />Quint</Button>
         <MoveMenu id={id} kind="rule" />
         <span className="flex-1" />
-        <IconButton name="trash" label="Delete rule" align="right" danger onClick={() => removeNode(id)} />
+        <IconButton data-story='spec/outline.md, "Story: Group rules under stories"' data-quint="removeRule" name="trash" label="Delete rule" align="right" danger onClick={() => removeNode(id)} />
       </div>
     </div>
   );
@@ -562,7 +570,7 @@ function HeadEditor({ headId, spec }: { headId: string; spec: Working }) {
   return (
     <div data-edit className="flex flex-col gap-2 rounded-lg border border-primary/40 border-l-4 border-l-primary bg-card p-3">
       <div className="flex items-center gap-2">
-        <Input data-heading value={o.title} aria-label="Title" placeholder="Title" invalid={!o.title.trim()}
+        <Input data-story='spec/outline.md, "Story: Shape the outline"' data-quint="retitle" data-heading value={o.title} aria-label="Title" placeholder="Title" invalid={!o.title.trim()}
           className="h-9 flex-1 border-transparent bg-transparent px-1.5 text-2xl font-semibold shadow-none focus-visible:border-input focus-visible:bg-background"
           onChange={(e) => retitle(spec, e.target.value, draftBody)}
           onKeyDown={focusFirstTextarea} />
@@ -625,7 +633,7 @@ export function Spec({ spec }: { spec: Working }) {
           <ModelSummaryStrip spec={spec} graph={graph} failingCount={allSpecFails} />
 
           {o.stories.map((s, i) => <StoryCard key={s.id} spec={spec} was={spec.was} stories={o.stories} story={s} s={i} byKey={byKey} graph={graph} />)}
-          <Button variant="ghost" size="sm" className="mt-1 text-muted-foreground hover:text-foreground" onClick={() => addStory(spec)}><Icon name="plus" className="size-3.5" />Story</Button>
+          <Button data-story='spec/outline.md, "Story: Shape the outline"' data-quint="addStory" variant="ghost" size="sm" className="mt-1 text-muted-foreground hover:text-foreground" onClick={() => addStory(spec)}><Icon name="plus" className="size-3.5" />Story</Button>
         </div>
       </div>
 

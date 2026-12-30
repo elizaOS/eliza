@@ -23,6 +23,10 @@ config_file = os.path.join(here, 'mock.json')
 cfg = json.load(open(config_file)) if os.path.exists(config_file) else {}
 
 
+if cfg.get('rejectDeviceFec') and '--enable_fec_computation' in args:
+    sys.exit('unsupported FEC mode')
+
+
 def props(target_files):
     with zipfile.ZipFile(target_files) as archive:
         text = archive.read('SYSTEM/build.prop').decode()

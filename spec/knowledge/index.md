@@ -129,7 +129,7 @@ pure val eval_witness_sometimesDocumentRemoved = (
 
 ## Story: Expose knowledge search, management, and context through the agent runtime
 
-> As an agent runtime and participant, I want a knowledge service, a unified knowledge action, and a knowledge context provider so accessible documents can be ingested, searched, pinned, shared, and removed safely.
+> As an agent runtime and participant, I want a knowledge service, a knowledge action, and a knowledge context provider so accessible documents can be ingested, searched, pinned, shared, and removed safely.
 
 ### Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT
 

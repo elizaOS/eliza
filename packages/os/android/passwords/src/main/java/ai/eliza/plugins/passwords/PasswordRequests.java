@@ -1,3 +1,4 @@
+// spec/os/android/passwords/autofill.md, "A save capture keeps its proved facet and cannot be recovered from a consumed intent"
 package ai.eliza.plugins.passwords;
 
 import java.security.SecureRandom;
@@ -32,7 +33,7 @@ public final class PasswordRequests {
 
   public PasswordRequests(LongSupplier clock, SecureRandom random) { this.clock = clock; this.random = random; }
 
-  private String token() {
+  static String token(SecureRandom random) {
     byte[] bytes = new byte[24]; random.nextBytes(bytes);
     StringBuilder out = new StringBuilder(48);
     for (byte value : bytes) out.append(Character.forDigit((value >> 4) & 15, 16)).append(Character.forDigit(value & 15, 16));
@@ -40,12 +41,12 @@ public final class PasswordRequests {
   }
 
   public synchronized String offerFill(PasswordFormPolicy.Target target) {
-    fill = new Pending(token(), target.withoutValues(), clock.getAsLong(), FILL_TTL_MILLIS); return fill.token;
+    fill = new Pending(token(random), target.withoutValues(), clock.getAsLong(), FILL_TTL_MILLIS); return fill.token;
   }
 
   public synchronized String offerSave(PasswordFormPolicy.Target target, String facet) {
     if (facet == null) throw new IllegalArgumentException("Missing save binding");
-    save = new Pending(token(), target, clock.getAsLong(), SAVE_TTL_MILLIS); save.facet = facet; return save.token;
+    save = new Pending(token(random), target, clock.getAsLong(), SAVE_TTL_MILLIS); save.facet = facet; return save.token;
   }
 
   /** Consumes the current fill offer. Old, replaced, expired or reused tokens return null. */

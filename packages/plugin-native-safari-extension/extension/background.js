@@ -64,6 +64,7 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return;
     }
 
+    // spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured"
     if (message.type === "get_active_tab_context") {
       try {
         const [active] = await ext.tabs.query({ active: true, currentWindow: true });

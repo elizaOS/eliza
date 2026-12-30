@@ -1,6 +1,6 @@
 # Confidential inference transport admission
 
-The source is `packages/core/src/security/confidential-inference.ts` at `elizaOS/eliza@72fed7e4069ecd35d61d886ab6eec5c02c137517`. A runtime call owns one ConfidentialInferenceOperation across SDK retries and provider failover. The authority pins trusted handler identities and current host policy. Each actual HTTP attempt matches an exact endpoint, wire model and model type, disables redirects, and persists its dispatch audit before egress. Audit records contain metadata rather than request payloads.
+The source is `packages/core/src/security/confidential-inference.vibe`. A runtime call owns one ConfidentialInferenceOperation across SDK retries and provider failover. The authority pins trusted handler identities and current host policy. Each actual HTTP attempt matches an exact endpoint, wire model and model type, disables redirects, and persists its dispatch audit before egress. Audit records contain metadata rather than request payloads.
 
 ## Story: Use only an approved route with durable dispatch evidence
 

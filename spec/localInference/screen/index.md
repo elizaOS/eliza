@@ -285,7 +285,7 @@ pure def sometimesEngineHeldWhileListening(v: Voice): bool = v.phase == Listenin
 
 ### Talk started from the bar or the pill stays there with speech on the phone; with Cloud speech or while typing it brings up the sheet
 
-As in the earlier voice client, the bar and the pill draw Talk's small
+The bar and the pill draw Talk's small
 controls while speech runs on the phone. An open sheet or full view stays
 as it is. A hold on a communications bar brings up the sheet before Talk
 starts.
@@ -339,8 +339,8 @@ pure def permissionChanged(v: Voice, grant: P::Grant): Voice = { ...v, permissio
 
 ### The prompt hiding the app does not end a start that waits on it
 
-In the earlier voice client the first grant of the microphone could
-fail, because the pause the prompt causes cancelled the start. Hiding
+The pause caused by the microphone permission prompt does not cancel
+a start that waits on it. Hiding
 the app otherwise ends the conversation.
 
 ```quint
@@ -399,18 +399,15 @@ pure def speechHeard(v: Voice, session: int): Voice = { ...v, heard: true }
 ### When the owner finishes speaking, the microphone closes, and only then is the turn sent, once and automatically
 
 Over Cloud streaming speech, the owner has finished speaking once 400 ms
-pass after the relay's final words with no new speech, as the earlier voice
-client timed a Cloud turn with its voice session's long gap. Speech that starts again within them
+pass after the relay's final words with no new speech. Speech that starts again within them
 continues the same turn: its words join the ones before, so a pause inside
 a sentence never sends half of it. Speech on the phone keeps its own timing.
 
 Mute pressed within that gap shuts the microphone at once, and the words
-already heard are still sent when the gap ends, as the earlier voice client's
-voice session closed the capture on Mute and then still sent the utterance
-waiting on its long gap. Mute pressed while the owner is still
+already heard are still sent when the gap ends. Mute pressed while the owner is still
 speaking keeps what they said up to then: the relay's final words for it
 still arrive as the microphone shuts, and are sent once the gap after them
-ends, as that session's Mute finalized the speech up to then and sent it.
+ends.
 Unmute pressed within the gap opens
 the microphone again and keeps those words and their gap: speech that
 starts on the reopened microphone joins them, and they are sent once, when
@@ -476,13 +473,11 @@ pure def lawAGapThatEndsWhileTheMicrophoneClosesEndsTheTurnAsItCloses(session: i
 
 When the owner finishes speaking, the words heard for that turn stay in the
 open conversation as the owner's own message, and three dots under it show
-the agent at work, as the earlier voice client did. They show while that turn
+the agent at work. They show while that turn
 is transcribed and thought about, and while an acknowledgment is said:
-the acknowledgment is only spoken, never written there, as the earlier voice
-client only spoke it in Talk and drew the dots until reply text came. The
+the acknowledgment is only spoken, never written there. The
 reply's text takes the dots' place in the same moment it is queued to be
-spoken, as the earlier voice client set the spoken text and the chat text
-together. Words and reply go the
+spoken. Words and reply go the
 moment the recorded message and reply take their place, the turn ends
 unsent, or Talk leaves it. They are not a draft and not history: only the
 recorded rows are kept.
@@ -507,11 +502,9 @@ retries start over. A sentence is said without the agent's turn tag, and a strea
 become one is not said past it until the next words decide.
 
 On the phone's own recognizer the first sentence opens the microphone
-again, so the owner speaking over the agent interrupts it, as the earlier
-voice client kept the phone's microphone open through the reply. On the
+again, so the owner speaking over the agent interrupts it. On the
 Cloud speech relay the microphone stays closed until the whole reply has
-been heard, as the earlier voice client held its Cloud streaming input
-closed through the reply: the relay has no way to interrupt the agent,
+been heard: the relay has no way to interrupt the agent,
 so nothing the owner says over the reply leaves the phone.
 
 ```quint
@@ -612,8 +605,7 @@ notice follows the last matching review still shown, including while the
 decision is being confirmed. When that review settles or leaves this
 chat, the notice clears without stopping Talk. A turn that asked Files
 directly and ran its Files step says that step's result even beside the
-page's card it shows, as the earlier voice client never hushed a
-direct turn: the result is said in full, Talk then listens, and the notice
+page's card it shows: the result is said in full, Talk then listens, and the notice
 still follows that card.
 
 Nothing the owner says decides a review, and the owner's words are never
@@ -627,8 +619,7 @@ shown again for that turn, with its Send and Decline; otherwise it leaves.
 Whether a spoken turn asks for a text is the model's to read: Talk matches
 nothing in the owner's words to route a turn, and a text review names the
 recipient the agent proposed, for the owner to check before Send: by the
-contact's name with its number where Messages names that number, as the
-earlier voice client's review did, and by its number otherwise. A spoken
+contact's name with its number where Messages names that number, and by its number otherwise. A spoken
 turn from another screen such as Messages keeps the session's capabilities
 and non-Files review cards even when direct Files actions are allowed, and
 a direct Files result from Messages is still spoken aloud.
@@ -860,13 +851,10 @@ The microphone control acts while the agent listens, and whenever the
 microphone is open while the agent answers. While Talk connects it waits,
 dimmed and unconfirmed. While the agent answers a turn (transcribing, thinking
 or speaking) with the microphone really closed, it waits, dimmed, and shows
-the microphone paused, as the earlier voice client did only while its input
-was held closed. On the Cloud speech
+the microphone paused. On the Cloud speech
 relay that is the whole reply. Where the phone's own recognizer opens the
 microphone again while the agent speaks, so that speaking over the agent
-interrupts it, the control shows it open and mutes it, as the earlier voice
-client kept the phone's microphone open through the reply and offered Mute
-there. The control never shows the
+interrupts it, the control shows it open and mutes it. The control never shows the
 microphone paused or off while it is open, and an open microphone can
 always be shut without ending Talk.
 Stop and the speaker stay available.
@@ -902,8 +890,7 @@ pure def alwaysTheRelayMicrophoneIsClosedWhileTheAgentSpeaks(v: Voice): bool =
 The owner can silence the agent without changing the microphone or interrupting
 the answer. The button waits for a receipt owned by the current session and
 request. While Talk connects and while that first receipt is awaited, the
-speaker control stands in its place, dimmed, as the earlier voice client drew
-it while starting or pending. The receipt says which gain the bridge confirmed. The phone retires
+speaker control stands in its place, dimmed while starting or pending. The receipt says which gain the bridge confirmed. The phone retires
 its Talk gain before another conversation or reading can use local playback.
 
 ```quint
@@ -933,9 +920,8 @@ pure def stepChangingOutputKeepsTheMicrophone(before: Voice, via: str, after: Vo
 ### The owner speaking over the agent interrupts it and starts the next turn, but the agent's own voice never does
 
 Everything the agent is saying, streamed sentences included, is the reference
-the voice service compares what it hears with. In the earlier voice client
-that reference was empty during streamed playback, so the agent's own
-reply could interrupt it.
+the voice service compares what it hears with, so the agent's own
+reply cannot interrupt it.
 
 ```quint
 pure def canBargeIn(v: Voice, session: int, echo: bool): bool =
@@ -968,8 +954,7 @@ what could go on listening or making sound counts: the agent acknowledging
 that it closed its side of the speech session, a Cloud speech session the
 relay was never asked to start or refused to start, and the speaker's volume
 being set back do not. Talk's
-controls offer Stop and no keyboard switch. Both are as in the earlier voice
-client.
+controls offer Stop and no keyboard switch.
 
 ```quint
 pure def shutDown(failure: D::Failure, keyboard: bool, v: Voice): Change =
@@ -1035,7 +1020,7 @@ pure def sometimesStopUnconfirmed(v: Voice): bool = v.latched
 
 ### A failed conversation ends quietly: why it failed is kept only until voice returns to idle, and nothing is shown
 
-As in the earlier voice client, a conversation that could not start or went on
+A conversation that could not start or went on
 failing shows no words: voice returns to idle at once, and Talk is offered
 again. Talk asked for during a call or while speech is unavailable, from
 the assistant or the communications bar, does nothing and shows no words, and
@@ -1251,7 +1236,7 @@ pure val eval_witness_sometimesFollowedAgentNavigationWhileListening = (
 
 An account or provider key is told with its key, and signing out with none.
 Signing in to the cloud is the owner's agreement to have speech processed
-there, as it was in the earlier voice client: Talk asks nothing more.
+there: Talk asks nothing more.
 
 ```quint
 pure def canAccountChanged(v: Voice, account: R::Account, key: int): bool =
@@ -1455,8 +1440,8 @@ pure def typeTranscript(v: Voice, ticket: int): Voice = { ...v, recorder: D::typ
 A messaging bar's dictation fills that bar, never the assistant. The fill names
 its own number, so a late delivery cannot fill the field of a newer recording.
 Dictation asked for on a phone without speech does not start, and shows
-no words. A transcript goes into the field whole, as the earlier voice client put it
-there, even past the longest text the phone sends: the owner shortens the
+no words. A transcript goes into the field whole,
+even past the longest text the phone sends: the owner shortens the
 text before it can be sent, and nothing dictated is lost. A call state the phone has not told does not keep dictation from
 starting. A messaging bar's recorder shows no words: its stage, a failed
 transcription included, is said only to a screen reader, and its retry,

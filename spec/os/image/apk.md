@@ -2,8 +2,6 @@
 
 An APK reaches an image, a provisioned unit or an installed app only as a
 reviewed build (`src/image/apk.vibe`, exported from `@elizaos/os`).
-The sources are develop's `image-apk-admission.mjs`, `apk-release-record.mjs`
-and `artifact-inspection/apk-distribution.mjs`.
 
 The shell reads the facts (`aapt dump xmltree`, `apksigner verify
 --print-certs`, the web bundle's `assets/public/build-flags.json`, the
@@ -40,22 +38,22 @@ representation. An invalid explicit level refuses before opening the APK.
 Callers that already have apksigner output use the same signer-observation
 rule to select a digest.
 
-The report has legacy rows (`Signer #n`) or rotated rows with an inclusive
-API range, never both. A legacy report needs exactly one row numbered 1. A
+The report has unrotated rows (`Signer #n`) or rotated rows with an inclusive
+API range, never both. An unrotated report needs exactly one row numbered 1. A
 rotated report needs an API of at least 1 and exactly one range holding it.
 
 ```quint
-type LegacySignerRow = { number: int, certificate: Digest }
+type UnrotatedSignerRow = { number: int, certificate: Digest }
 type RangedSignerRow = { minApi: int, maxApi: int, certificate: Digest }
-type SignerReport = { legacy: List[LegacySignerRow], ranged: List[RangedSignerRow] }
+type SignerReport = { unrotated: List[UnrotatedSignerRow], ranged: List[RangedSignerRow] }
 type SignerObservation = OneSigner({ certificate: Digest }) | NoSigner | SignerRefused
 pure def rangeHolds(signerRange: RangedSignerRow, api: int): bool = signerRange.minApi <= api and api <= signerRange.maxApi
 pure def signerForApi(report: SignerReport, api: int): SignerObservation = {
   val applicable = report.ranged.select(r => rangeHolds(r, api))
-  val first = report.legacy.nthOr(0, { number: 0, certificate: NotADigest })
-  if (report.legacy.length() > 0 and report.ranged.length() > 0) SignerRefused
-  else if (report.legacy.length() == 1 and first.number == 1) OneSigner({ certificate: first.certificate })
-  else if (report.legacy.length() > 0) SignerRefused
+  val first = report.unrotated.nthOr(0, { number: 0, certificate: NotADigest })
+  if (report.unrotated.length() > 0 and report.ranged.length() > 0) SignerRefused
+  else if (report.unrotated.length() == 1 and first.number == 1) OneSigner({ certificate: first.certificate })
+  else if (report.unrotated.length() > 0) SignerRefused
   else if (report.ranged.length() == 0) NoSigner
   else if (api < 1 or applicable.length() != 1) SignerRefused
   else OneSigner({ certificate: applicable.nthOr(0, { minApi: 0, maxApi: 0, certificate: NotADigest }).certificate })
@@ -66,17 +64,17 @@ pure val reportValues = {
   val one = { number: 1, certificate: Sha256({ hex: "c1" }) }
   val low = { minApi: 1, maxApi: 32, certificate: Sha256({ hex: "c1" }) }
   val high = { minApi: 33, maxApi: 40, certificate: Sha256({ hex: "c2" }) }
-  List({ legacy: List(one), ranged: List() }, { legacy: List({ ...one, number: 2 }), ranged: List() }, { legacy: List(one, { ...one, number: 2 }), ranged: List() }, { legacy: List(), ranged: List() },
-    { legacy: List(), ranged: List(low, high) }, { legacy: List(), ranged: List({ ...low, maxApi: 40 }, high) }, { legacy: List(one), ranged: List(low) }).foldl(Set(), (acc, r) => acc.union(Set(r)))
+  List({ unrotated: List(one), ranged: List() }, { unrotated: List({ ...one, number: 2 }), ranged: List() }, { unrotated: List(one, { ...one, number: 2 }), ranged: List() }, { unrotated: List(), ranged: List() },
+    { unrotated: List(), ranged: List(low, high) }, { unrotated: List(), ranged: List({ ...low, maxApi: 40 }, high) }, { unrotated: List(one), ranged: List(low) }).foldl(Set(), (acc, r) => acc.union(Set(r)))
 }
 pure val apiValues = Set(0, 30, 34, 50)
 pure def lawMixedSignerReportsAreRefused(report: SignerReport, api: int): bool =
-  (report.legacy.length() > 0 and report.ranged.length() > 0) implies signerForApi(report, api) == SignerRefused
+  (report.unrotated.length() > 0 and report.ranged.length() > 0) implies signerForApi(report, api) == SignerRefused
 pure def lawRotatedSignerNeedsAnApi(report: SignerReport, api: int): bool =
-  (report.legacy.length() == 0 and api < 1) implies not(isDigest(signerCertificate(signerForApi(report, api))))
+  (report.unrotated.length() == 0 and api < 1) implies not(isDigest(signerCertificate(signerForApi(report, api))))
 pure def lawObservedSignerWasReportedForTheApi(report: SignerReport, api: int): bool = {
   val certificate = signerCertificate(signerForApi(report, api))
-  isDigest(certificate) implies (report.legacy.some(r => r.number == 1 and r.certificate == certificate) or report.ranged.some(r => rangeHolds(r, api) and r.certificate == certificate))
+  isDigest(certificate) implies (report.unrotated.some(r => r.number == 1 and r.certificate == certificate) or report.ranged.some(r => rangeHolds(r, api) and r.certificate == certificate))
 }
 ```
 

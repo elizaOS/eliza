@@ -1,0 +1,112 @@
+// spec/drive/index.md, "The agent reads managed Drive through the device's broker when the host names one, and otherwise through its cloud link"; spec/drive/index.md, "The drive broker's bearer leaves only to its shape check and the authorization header of a broker read"
+import {
+  DriveChangesDisabled, DriveProtocolFailed, DriveUnreachable, extractCloudRefusalDetails,
+  type ManagedDriveTransport,
+} from "@elizaos/plugin-drive-client"
+import { FetchHttpClient, HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http"
+import { type SecretDriveBrokerBearer } from "../../gen/drive.effect.vibe"
+import { driveBrokerAuthorized, driveBrokerBearerWellFormed } from "./broker.egress.vibe"
+
+const brokerPath = "/__owner-gmail"
+const googlePrefix = "/api/v1/eliza/google/"
+const brokerReplyLimit = 8_388_608
+const brokerTimeout = "120 seconds"
+const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
+
+const brokerRefusalStatus: ReadonlyMap<string, number> = new Map<string, number>([
+  ["not-private", 400],
+  ["request-too-large", 400],
+  ["not-brokered", 400],
+  ["not-authorized", 401],
+  ["sign-in-required", 401],
+  ["mail-lease-upgrade-required", 403],
+  ["reply-too-large", 502],
+  ["cloud-unreachable", 503],
+])
+
+export function driveBrokerPrivate(endpoint: string, bearer: Redacted.Redacted<SecretDriveBrokerBearer> | undefined): boolean {
+  const url = URL.parse(endpoint)
+  return url !== null && url.href === endpoint && url.protocol === "http:" && url.hostname === "127.0.0.1" && url.port !== "" && url.pathname === brokerPath
+    && url.search === "" && url.hash === "" && url.username === "" && url.password === "" && bearer !== undefined && driveBrokerBearerWellFormed(bearer)
+}
+
+function brokerReasonOf(status: number, body: unknown): string | undefined {
+  if (status < 400 || typeof body !== "object" || body === null || "error" in body || !("reason" in body) || typeof body.reason !== "string") return undefined
+  return brokerRefusalStatus.has(body.reason) ? body.reason : undefined
+}
+
+function safeDriveReadPath(path: string): boolean {
+  if (!path.startsWith(googlePrefix) || path.startsWith("//")) return false
+  const parsed = URL.parse(path, "http://127.0.0.1")
+  return parsed !== null && parsed.origin === "http://127.0.0.1" && parsed.pathname.startsWith(googlePrefix)
+}
+
+effect function boundedText(response: HttpClientResponse.HttpClientResponse): string!(DriveProtocolFailed | DriveUnreachable) {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for try (const chunk of Stream.mapError(response.stream, (cause) => new DriveUnreachable({ cause }))) {
+    size += chunk.length
+    if (size > brokerReplyLimit) break
+    chunks.push(chunk)
+  }
+  if (size > brokerReplyLimit) {
+    throw new DriveProtocolFailed({ code: "http", status: 502, errorCode: "", reason: "reply-too-large" })
+  }
+  const bytes = new Uint8Array(size)
+  chunks.reduce((offset, chunk) => { bytes.set(chunk, offset); return offset + chunk.length }, 0)
+  return new TextDecoder().decode(bytes)
+}
+
+export function driveBrokerTransport(
+  endpoint: string,
+  bearer: Redacted.Redacted<SecretDriveBrokerBearer>,
+  http: Layer.Layer<HttpClient.HttpClient>,
+  writeTransport?: ManagedDriveTransport,
+): ManagedDriveTransport {
+  return {
+    effect request(path, options) {
+      const method = options.method ?? (options.body === undefined ? "GET" : "POST")
+      if (method !== "GET" || options.body !== undefined) {
+        if (writeTransport !== undefined) return try writeTransport.request(path, options)
+        throw new DriveChangesDisabled({ detail: "Google Drive changes are turned off in owner settings." })
+      }
+      if (!safeDriveReadPath(path)) {
+        throw new DriveProtocolFailed({ code: "http", status: 400, errorCode: "", reason: "not-brokered" })
+      }
+      const exchange = effect {
+        const prepared = HttpClientRequest.setHeader(driveBrokerAuthorized(HttpClientRequest.get(endpoint + path), bearer), "accept", "application/json")
+        const response = Effect.provideService(HttpClient.execute(prepared), FetchHttpClient.RequestInit, { redirect: "manual" })
+          catch effect (cause) => { throw new DriveUnreachable({ cause }) }
+        if (response.status >= 300 && response.status < 400) {
+          throw new DriveUnreachable({ cause: "redirect" })
+        }
+        const raw = try boundedText(response)
+        const decoded = decodeJson(raw)
+        const body = decoded._tag === "Some" ? decoded.value : undefined
+        const reason = brokerReasonOf(response.status, body)
+        if (reason === "cloud-unreachable") throw new DriveUnreachable({ cause: "the device could not reach the cloud" })
+        if (reason === "mail-lease-upgrade-required") {
+          throw new DriveProtocolFailed({ code: "http", status: 409, errorCode: "google_reauth_required", reason })
+        }
+        if (reason !== undefined) {
+          throw new DriveProtocolFailed({ code: "http", status: brokerRefusalStatus.get(reason) ?? response.status, errorCode: "", reason })
+        }
+        if (response.status >= 200 && response.status < 300) {
+          if (body === undefined) throw new DriveProtocolFailed({ code: "invalid-response", status: response.status, errorCode: "invalid_response", reason: "" })
+          return body
+        }
+        const details = extractCloudRefusalDetails(body)
+        throw new DriveProtocolFailed({
+          code: "http",
+          status: response.status,
+          errorCode: details.errorCode,
+          reason: details.reason,
+          ...(details.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: details.retryAfterSeconds }),
+        })
+      }
+      provide http {
+        return try timeoutOrElse(exchange, { duration: brokerTimeout, orElse: () => fail(new DriveUnreachable({ cause: "timeout" })) })
+      }
+    },
+  }
+}

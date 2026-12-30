@@ -38,12 +38,12 @@ final class ReminderEnvelope {
    String saved=disk.getString(KEY,null);
    if(saved!=null){synchronized(state.cache){Cache cached=state.cache.get(disk);if(cached!=null&&saved.equals(cached.raw)){value=cached.value;return;}}value=new JSONObject(saved);if(value.getInt("version")!=1)throw new IllegalStateException("Unsupported reminder storage");value.getJSONObject("records");value.getJSONObject("operations");remember(saved);return;}
    JSONObject records=new JSONObject(),archive=new JSONObject();
-   for(Map.Entry<String,?> entry:context.getSharedPreferences(owner.configuration.legacyName,Context.MODE_PRIVATE).getAll().entrySet()){
+   for(Map.Entry<String,?> entry:context.getSharedPreferences(owner.configuration.fallbackName,Context.MODE_PRIVATE).getAll().entrySet()){
     // Preserve malformed neighboring values verbatim, including their scalar type.
     Object raw=entry.getValue();archive.put(entry.getKey(),raw instanceof Set?new org.json.JSONArray((Set<?>)raw):raw);
     records.put(entry.getKey(),raw instanceof Set?new org.json.JSONArray((Set<?>)raw):raw);
    }
-   value=new JSONObject().put("version",1).put("source",UUID.randomUUID().toString()).put("records",records).put("legacyArchive",archive).put("operations",new JSONObject());
+   value=new JSONObject().put("version",1).put("source",UUID.randomUUID().toString()).put("records",records).put("archivedAlarms",archive).put("operations",new JSONObject());
    save();
   }catch(JSONException error){throw new IllegalStateException("Reminder storage is invalid",error);}
  }

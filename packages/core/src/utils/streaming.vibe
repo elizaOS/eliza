@@ -1,3 +1,4 @@
+// spec/core/streamUnits.md, "Story: Preserve every buffered unit until it is consumed or explicitly withheld"
 // spec/core/streamMarkable.md, "Bare push echoes its input and the context gates completed delivery"; spec/core/streamRevisions.md, "Allocation increments and wraps the maximum safe integer to one"; spec/core/structuredStreamState.md, "Newline extraction preserves every unit and separates CRLF correctly"; spec/core/structuredStreamState.md, "Field pointers, emitted prefixes and first done values remain independent"; spec/core/structuredStreamState.md, "Only a selected field streams, and an unconfigured extractor holds nothing"; spec/core/structuredStreamState.md, "Story: Preserve complete field contents across arbitrary chunk boundaries"; spec/core/skeletonStreamState.md, "Buffer and gate ownership survive chunk boundaries"; spec/core/skeletonStreamState.md, "Reasoning filter carries and visible prefixes retain exact units"; spec/core/skeletonStreamState.md, "Active JSON strings retain escape prefixes until sufficient input arrives"; spec/core/skeletonStreamState.md, "Unordered key search preserves the exact possible key suffix"; spec/core/skeletonStreamState.md, "Parts arrays require kind before an allowed string value"; spec/core/skeletonStreamState.md, "Ordered spans retain partial literal and value positions"; spec/core/skeletonStreamState.md, "Story: Stream exact visible text without losing partial parser state"
 import { foreign, foreignSync, runDetached } from "../edge.vibe"
 import type { StreamingContext } from "../streaming-context.vibe"
@@ -158,7 +159,7 @@ export function createStreamingContext(
 
 module edge {
   import { allocate, initial, type StreamRevision } from "../../gen/core__streamRevisions.ts"
-  import { asLegacy, runDetachedSync } from "../edge.vibe"
+  import { toError, runDetachedSync } from "../edge.vibe"
   import type { ResponseSkeleton, StructuredStreamGate } from "../types/model.vibe"
   import type { StreamEvent } from "../types/state.vibe"
   import type { IStreamExtractor } from "../types/streaming.vibe"
@@ -176,7 +177,7 @@ module edge {
 
   /** @throws {TypeError | StreamError} */
   function checkChunk(chunk: string): void {
-    runDetachedSync(asLegacy(TypeError, validateChunkSize(chunk), StreamError))
+    runDetachedSync(toError(TypeError, validateChunkSize(chunk), StreamError))
   }
 
   let streamRevisionSequence: StreamRevision = initial
@@ -797,7 +798,7 @@ module edge {
         gate?: StructuredStreamGate
       },
     ) {
-      runDetachedSync(asLegacy(TypeError, requireUnorderedGate(config)))
+      runDetachedSync(toError(TypeError, requireUnorderedGate(config)))
       this.streamFieldSet = new Set(config.streamFields)
       this.streamFieldKeys = Array.from(
         this.streamFieldSet,

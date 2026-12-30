@@ -1,4 +1,4 @@
-// spec/core/catalog.md, "Story: Discover and register first-party capabilities"; spec/core/catalog.md, "A valid runtime registration overrides its id and invalidates cached indexes"; spec/core/catalog.md, "Legacy connector authentication fills only the missing agent account"
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"; spec/core/catalog.md, "A valid runtime registration overrides its id and invalidates cached indexes"; spec/core/catalog.md, "Shorthand connector authentication fills only the missing agent account"
 import { thrown } from "../edge.vibe"
 import {
   type AccountAuthKind,
@@ -62,7 +62,7 @@ export function normalizeConnectorAuth(entry: ConnectorEntry): ConnectorEntry {
   if (!entry.auth || entry.accounts?.agent) {
     return entry
   }
-  const authKind: AccountAuthKind = mapLegacyAuthKindToAccountAuthKind(
+  const authKind: AccountAuthKind = normalizeAuthKindToAccountAuthKind(
     entry.auth.kind,
   )
   return {
@@ -78,7 +78,7 @@ export function normalizeConnectorAuth(entry: ConnectorEntry): ConnectorEntry {
   }
 }
 
-function mapLegacyAuthKindToAccountAuthKind(
+function normalizeAuthKindToAccountAuthKind(
   kind: "token" | "oauth" | "credentials" | "none",
 ): AccountAuthKind {
   switch (kind) {

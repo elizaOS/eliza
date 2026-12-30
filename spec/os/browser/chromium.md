@@ -4,13 +4,10 @@ The owned Chromium browser a downstream app guides websites in: how the
 device's resident runtime binds it, and how the build puts it, and the WebView
 provider that replaces the image's stock one, into an image. The binding
 decisions run in Java on Android's main thread
-(`android/browser-surface/.../ChromiumBindingDemand.java`, from develop's
-`plugins/plugin-native-browser-surface` and its `ChromiumBindingDemand.qnt`);
+(`android/browser-surface/.../ChromiumBindingDemand.java`);
 the binder calls, the package and certificate lookup and the timers stay in
 `ChromiumBrowserConnection.java`. Staging is `src/browser/chromium.vibe`
-(`stageBrowserApps`, `stageBrowserOverlay`, from develop's
-`packages/os/scripts/android/stage-browser-apps.ts` and
-`owned-browser-provenance.ts`): the shell parses manifests and descriptors,
+(`stageBrowserApps`, `stageBrowserOverlay`): the shell parses manifests and descriptors,
 reads each copied APK with `aapt` and `apksigner`, renders every module
 presigned, preprocessed, without dex preopt and not privileged, and checks
 the whole browser and vault pair before it replaces either. A downstream app

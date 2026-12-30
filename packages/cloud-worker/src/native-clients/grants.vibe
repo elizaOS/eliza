@@ -1,5 +1,5 @@
-// spec/cloud/nativeClients/deviceKeys.md, "An older active key keeps its recorded expiry, while a pending grant without its original binding must restart"; spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device in and keep its key"
-import { ackAnswer, apply, authorityExpiry, authorityRefusal, decodeState, initial, keyRefusal, legacyBinding, legacyGrant, NotAState, type Rejected, type Event, type Grant, type GrantClient, type GrantEffect, type GrantStep, type KeyAuthority, type LegacyGrantPhase, type RecordedKeyPhase } from "../../gen/cloud__nativeClients__deviceKeys.effect.vibe"
+// spec/cloud/nativeClients/deviceKeys.md, "An imported active key keeps its recorded expiry, while a pending grant without its original binding must restart"; spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device in and keep its key"
+import { ackAnswer, apply, authorityExpiry, authorityRefusal, decodeState, importedBinding, importedGrant, initial, keyRefusal, NotAState, type Rejected, type Event, type Grant, type GrantClient, type GrantEffect, type GrantStep, type ImportedGrantPhase, type KeyAuthority, type RecordedKeyPhase } from "../../gen/cloud__nativeClients__deviceKeys.effect.vibe"
 import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import { loadRow, outputRows, stepRow, type Columns } from "../store/rows.vibe"
 import type { Row, Tx } from "../store/connection.vibe"
@@ -12,14 +12,14 @@ schema Return {
 }
 const Client = Schema.Struct({ clientId: NonEmpty, environment: Schemas.Environment, signInReturn: Return })
 const BoundClient = Schema.Struct({ tag: Schema.Literal("BoundClient"), ...Client.fields })
-const OldState = Schema.Struct({
+const StoredState = Schema.Struct({
   credentialTtl: Schema.optionalKey(Schema.Unknown),
   clientId: Schema.optionalKey(Schema.Unknown),
   environment: Schema.optionalKey(Schema.Unknown),
   signInReturn: Schema.optionalKey(Schema.Unknown),
   client: Schema.optionalKey(Schema.Unknown)
 })
-const Legacy = Schema.Struct({ legacyDeviceGrant: Schema.Struct({
+const ImportedRow = Schema.Struct({ legacyDeviceGrant: Schema.Struct({
   state: Schema.Unknown,
   phase: Schema.Literals(["code_issued", "exchanged", "active", "expired", "ended"]),
   clientId: Schema.String,
@@ -29,23 +29,23 @@ const Legacy = Schema.Struct({ legacyDeviceGrant: Schema.Struct({
   epoch: Schema.Int,
   observedAt: Schema.Int
 }) })
-const phases: Readonly<Record<(typeof Legacy.Type)["legacyDeviceGrant"]["phase"], LegacyGrantPhase>> = {
-  code_issued: "OldCodeIssued", exchanged: "OldExchanged", active: "OldActive", expired: "OldExpired", ended: "OldEnded"
+const phases: Readonly<Record<(typeof ImportedRow.Type)["legacyDeviceGrant"]["phase"], ImportedGrantPhase>> = {
+  code_issued: "ImportedCodeIssued", exchanged: "ImportedExchanged", active: "ImportedActiveRow", expired: "ImportedExpired", ended: "ImportedEnded"
 }
 
 export effect function decodeGrant(input: unknown): Grant!NotAState {
-  const old = Option.getOrUndefined(Schema.decodeUnknownOption(Legacy)(input))?.legacyDeviceGrant
-  if (old === undefined) return try decodeState(input)
-  const stored = Option.getOrUndefined(Schema.decodeUnknownOption(OldState)(old.state))
+  const imported = Option.getOrUndefined(Schema.decodeUnknownOption(ImportedRow)(input))?.legacyDeviceGrant
+  if (imported === undefined) return try decodeState(input)
+  const stored = Option.getOrUndefined(Schema.decodeUnknownOption(StoredState)(imported.state))
   const nested = Option.getOrUndefined(Schema.decodeUnknownOption(BoundClient)(stored?.client))
   const flat = Option.getOrUndefined(Schema.decodeUnknownOption(Client)(stored))
   const flatClient: GrantClient = flat === undefined ? { tag: "UnrecordedClient" } : { tag: "BoundClient", ...flat }
   const nestedClient: GrantClient = nested === undefined ? { tag: "UnrecordedClient" } : nested
-  const client = legacyBinding({ rowClientId: old.clientId, flat: flatClient, nested: nestedClient })
+  const client = importedBinding({ rowClientId: imported.clientId, flat: flatClient, nested: nestedClient })
   const credentialTtl = Option.getOrUndefined(Schema.decodeUnknownOption(Schema.Int)(stored?.credentialTtl)) ?? 0
-  return try decodeState(legacyGrant({
-    phase: phases[old.phase], client, codeExpiresAt: old.codeExpiresAt, credentialTtl,
-    credentialId: old.credentialId, keyExpiresAt: old.keyExpiresAt, epoch: old.epoch, now: old.observedAt
+  return try decodeState(importedGrant({
+    phase: phases[imported.phase], client, codeExpiresAt: imported.codeExpiresAt, credentialTtl,
+    credentialId: imported.credentialId, keyExpiresAt: imported.keyExpiresAt, epoch: imported.epoch, now: imported.observedAt
   }))
 }
 
@@ -64,13 +64,13 @@ const recordedPhases: Readonly<Record<typeof KeyRow.Type.phase, RecordedKeyPhase
   code_issued: "RecordedPending", exchanged: "RecordedPending", active: "RecordedActive", expired: "RecordedExpired", ended: "RecordedRevoked"
 }
 
-export function isFlatGrant(input: unknown): boolean {
+export function isDirectTokenGrant(input: unknown): boolean {
   return Option.isSome(Schema.decodeUnknownOption(Flat)(input))
 }
 
 effect function authorityOf(parsed: typeof KeyRow.Type): KeyAuthority!NotAState {
-  const legacy = Option.getOrUndefined(Schema.decodeUnknownOption(Legacy)(parsed.state))?.legacyDeviceGrant
-  if (isFlatGrant(parsed.state) || (legacy?.phase === "active" && legacy.keyExpiresAt === parsed.key_expires_at && legacy.epoch === parsed.grant_epoch)) {
+  const imported = Option.getOrUndefined(Schema.decodeUnknownOption(ImportedRow)(parsed.state))?.legacyDeviceGrant
+  if (isDirectTokenGrant(parsed.state) || (imported?.phase === "active" && imported.keyExpiresAt === parsed.key_expires_at && imported.epoch === parsed.grant_epoch)) {
     return { tag: "RecordedAuthority", key: { phase: recordedPhases[parsed.phase], lifetime: { epoch: parsed.grant_epoch, keyExpiresAt: parsed.key_expires_at } } }
   }
   return { tag: "GrantAuthority", grant: try decodeGrant(parsed.state) }
@@ -133,7 +133,7 @@ export effect function endKey(tx: Tx, row: Row, now: number) {
 effect function endByLease(tx: Tx, key: string, event: { readonly type: "endForLeaseTheft" | "supersede" }) {
   const row = (try tx.query("SELECT key, state FROM device_grants WHERE key = $1 FOR UPDATE", [key]))[0]
   if (row === undefined) return false
-  if (isFlatGrant(row.state)) {
+  if (isDirectTokenGrant(row.state)) {
     const endedBy = event.type === "supersede" ? "Superseded" : "LeaseReused"
     const ended = try tx.query("UPDATE device_grants SET phase = 'ended', state = state || jsonb_build_object('endedBy', $2::text), sealed_copy = NULL, revision = revision + 1, updated_at = $3 WHERE key = $1 AND phase IN ('active', 'expired') RETURNING key", [key, endedBy, try Clock.currentTimeMillis])
     return ended.length === 1
@@ -145,10 +145,10 @@ effect function endByLease(tx: Tx, key: string, event: { readonly type: "endForL
   return stepped !== undefined
 }
 
-export effect function cancelLegacySuccessor(tx: Tx, key: string) {
+export effect function cancelUnleasedSuccessor(tx: Tx, key: string) {
   const row = (try tx.query("SELECT sign_in_at FROM device_grants WHERE key = $1 FOR UPDATE", [key]))[0]
-  const legacy = row?.sign_in_at !== undefined && row.sign_in_at !== null
-  return try stepGrant(tx, key, { type: "cancelLegacySuccessor", legacy },
+  const unleased = row?.sign_in_at !== undefined && row.sign_in_at !== null
+  return try stepGrant(tx, key, { type: "cancelUnleasedSuccessor", unleased },
     (grant) => ({ phase: phaseColumn(grant), sealed_copy: null, sealed_lease: null, updated_at: grant.now }))
 }
 
@@ -166,7 +166,7 @@ export function phaseColumn(grant: Grant): string {
     when "CodeIssued": "code_issued";
     when "Exchanged": "exchanged";
     when "Active": "active";
-    when "LegacyActive": "active";
+    when "ImportedActive": "active";
     when "Expired": "expired";
     when "Ended": "ended";
   }

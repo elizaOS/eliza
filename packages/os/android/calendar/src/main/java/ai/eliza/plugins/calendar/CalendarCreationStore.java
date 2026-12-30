@@ -79,7 +79,7 @@ public final class CalendarCreationStore {
  /**
   * Removes the oldest acknowledged rows (saved, failed or dismissed) beyond
   * {@link #RETAINED_SETTLED}. Unknown or unacknowledged rows are never removed. Rows order by
-  * {@code seq}; legacy rows without one are oldest, in stored order. Returns the next {@code seq}.
+  * {@code seq}; rows without one are oldest, in stored order. Returns the next {@code seq}.
   */
  static long retire(JSONObject all)throws Exception {
   ArrayList<String> settled=new ArrayList<>();long next=0;
@@ -134,6 +134,7 @@ public final class CalendarCreationStore {
   boolean a=first.read(context).has(id),b=second.read(context).has(id);if(a&&b)throw new IllegalStateException("Creation identity exists in both journals");return b?second:first;
  }
  public JSObject create(Context context,String id,ContentValues values,boolean separate)throws Exception {synchronized(state(context)){return createLocked(context,id,values,separate);}}
+ // spec/calendar/screen/editor.md, "Story: Never create an event twice"
  private JSObject createLocked(Context context,String id,ContentValues values,boolean separate)throws Exception {
   identity(id);JSONObject all=read(context);String binding=digest(values);
   if(all.has(id)) {

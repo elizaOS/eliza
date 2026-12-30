@@ -17,7 +17,7 @@ public enum LocalModelRole: String, Codable, Sendable, CaseIterable {
     case piiDetector
 }
 
-/// Device memory classification matching AOSP `AlphaLocalLlmCatalog`.
+/// Device memory classification for model tier selection.
 public enum LocalRamTier: String, Codable, Sendable, CaseIterable {
     case constrained
     case standard
@@ -188,8 +188,7 @@ public struct LocalCatalogSnapshot: Codable, Sendable, Equatable {
     }
 }
 
-/// Pinned SHA-256 GGUF catalog matching `alpha/apps/agent/src/plugins/local-llm.ts`
-/// and AOSP `AlphaLocalLlmCatalog`.
+/// Pinned SHA-256 GGUF catalog for on-device chat, embedding, and PII models.
 public enum LocalLlmCatalog {
     /// Default recommended on-device chat model identifier.
     public static let defaultModelId = "gemma-4-e2b-it-q4"
@@ -321,15 +320,15 @@ public enum LocalLlmCatalog {
         ),
         LocalLlmCatalogEntry(
             id: defaultPiiDetectorId,
-            displayName: "Nym PII Multilingual Small (Q8_0-emb/F16-body)",
+            displayName: "Nym PII Multilingual Small (Q4_0-emb/F16-body)",
             family: .modernBert,
             role: .piiDetector,
             license: "MIT",
             repo: "Wismut/nym-pii-multilingual-small",
-            fileName: "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf",
-            url: URL(string: "https://huggingface.co/elizaos/pii-models-gguf/resolve/main/nym-pii-multilingual-small-q8_0-emb-f16-body.gguf")!,
-            sizeBytes: 154_836_832,
-            sha256: "047dca00892e3aff00ccc500095ab6c95d1f42f94da8a40300862bf4abd7ccf9",
+            fileName: "nym-pii-multilingual-small-q4_0-emb-f16-body.gguf",
+            url: URL(string: "https://huggingface.co/elizaos/pii-models-gguf/resolve/main/nym-pii-multilingual-small-q4_0-emb-f16-body.gguf")!,
+            sizeBytes: 116_666_464,
+            sha256: "8be597f7ad574c67cefe977885de7fa7eb13fe791cc31041069fcfb9b2a035c9",
             minRamMb: 2_048,
             contextLength: 512,
             recommended: true,

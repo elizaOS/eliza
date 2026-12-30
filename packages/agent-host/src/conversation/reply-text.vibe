@@ -8,7 +8,9 @@ const callName = /^[a-z]+(?:_[a-z0-9]+)+$/u
 const emptyWrapper = /```[\w-]*\s*```|<([\w-]+)>\s*<\/\1>/gu
 const dataToken = /\p{N}|\b[ap]\.m\.|\b(?:pm|noon|midnight|o['’]clock|zero|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|(?:hundred|thousand|dozen)s?|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|\p{L}+(?:teenth|tieth)|few|couple|handful|several|single|only|(?:half|quarter) (?:past|to|after|till?))\b|\b(?:at|by|until|till|before|after|around) one\b|\bone [ap]m\b/iu
 
-export const cueRule = "Begin all text with one tag the person never sees: [promise] when saying you heard a request or will act (only in the cue field of the first tool call), or [answer] for your complete reply (every response without tool calls, and every reply after tool results). Write a brief natural future-tense [promise] cue in the person's language in your first tool call's cue field only; never describe work as done or in progress, never name people, items, places, days, times, numbers, or outcomes, never ask a question or repeat the request, and never open with assent like Sure or Yeah after a question. Leave cue empty on later tool calls and when the person asked for silence, and write no prose beside tool calls. If the host already acknowledged this turn, skip the cue and run the tool. Never write a [promise] cue without a tool call; if no offered tool can do it, reply with [answer] saying plainly you can't. For opening an app, acknowledge briefly before calling, then state it is opening (or open only if the tool result says it opened). Distinguish a prepared navigation or proposal from a completed effect, and claim something was saved, sent, opened, or changed only when a tool result in this turn shows it. Only a [promise] cue in the cue field is spoken before work; text beside tool calls is never spoken. Use only [promise] and [answer], spelled exactly."
+export const cueRule = "Prefix all text with [promise] (first tool call's cue field only) or [answer] (final reply); use only these exact tags. First-call cue: short future-tense [promise] in user's language; no done/progress claims, entities/times/numbers/outcomes, questions, request repeats, or \"Sure\"/\"Yeah\" after a question. Empty cue on later calls, silence requests, or host-acknowledged turns; no prose beside tool calls. No [promise] without a tool call; if no tool fits, reply [answer] you can't. Claim saved/sent/opened/changed only if a tool result proves it; distinguish proposals/opening from done."
+
+export const hostCueRule = "Prefix final replies with [answer]. Claim saved, sent, opened, or changed only when a tool result in this turn proves it; distinguish prepared proposals or opening from completed effects."
 
 const cueField = "cue"
 const cueSchema = { type: "string", description: "Your [promise] cue, per the cue rule; empty on later calls." }
@@ -523,7 +525,78 @@ function partialTagAt(text: string): number {
   return !tail.includes("]") && !tail.includes(">") && tagHeads.some((head) => head.startsWith(tail)) ? open : -1
 }
 
-export function streamable(streamed: string): string {
+const jsonString = /"(?:[ !#-[\]-\uffff]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y
+const jsonStringStart = /"((?:[ !#-[\]-\uffff]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*)/y
+const jsonScalar = /[^\s",:[\]{}]+(?=[\s,}\]])/y
+const jsonGap = /\s*/y
+
+function matchAt(pattern: RegExp, text: string, at: number): RegExpExecArray | undefined {
+  pattern.lastIndex = at
+  return pattern.exec(text) ?? undefined
+}
+
+function pastGap(text: string, at: number): number {
+  return at + (matchAt(jsonGap, text, at)?.[0].length ?? 0)
+}
+
+function parsedJson(text: string): unknown {
+  try { return JSON.parse(text) as unknown } catch { return undefined }
+}
+
+function jsonValueEnd(text: string, from: number): number {
+  let depth = 0
+  let at = from
+  while (at < text.length) {
+    const char = text[at] ?? ""
+    if (char === "{" || char === "[") {
+      depth += 1
+      at += 1
+    } else if (char === "}" || char === "]") {
+      depth -= 1
+      at += 1
+    } else if (depth > 0 && /[\s,:]/u.test(char)) {
+      at += 1
+      continue
+    } else {
+      const whole = matchAt(char === "\"" ? jsonString : jsonScalar, text, at)
+      if (whole === undefined) return -1
+      at += whole[0].length
+    }
+    if (depth <= 0) return depth === 0 && parsedJson(text.slice(from, at)) !== undefined ? at : -1
+  }
+  return -1
+}
+
+function jsonFieldStart(text: string, field: string): string {
+  let at = pastGap(text, 1)
+  while (at < text.length) {
+    const key = matchAt(jsonString, text, at)
+    if (key === undefined) return ""
+    at = pastGap(text, at + key[0].length)
+    if (text[at] !== ":") return ""
+    at = pastGap(text, at + 1)
+    if (parsedJson(key[0]) === field) {
+      const said = parsedJson(`"${matchAt(jsonStringStart, text, at)?.[1] ?? ""}"`)
+      return typeof said === "string" ? said.replace(/[\ud800-\udbff]$/, "") : ""
+    }
+    const end = jsonValueEnd(text, at)
+    if (end < 0) return ""
+    at = pastGap(text, end)
+    if (text[at] !== ",") return ""
+    at = pastGap(text, at + 1)
+  }
+  return ""
+}
+
+function beforeWrittenCall(text: string): string {
+  const at = text.search(writtenCallMarker)
+  if (at >= 0) return text.slice(0, at)
+  const open = text.lastIndexOf("<")
+  const tail = open < 0 ? "" : text.slice(open).replace(/\s+/gu, "").toLowerCase()
+  return tail !== "" && writtenCallHeads.some((head) => head.startsWith(tail)) ? text.slice(0, open) : text
+}
+
+function shownOf(streamed: string, field: string | undefined): string {
   const reportAt = hasReported.test(streamed) ? streamed.search(reportLineAt) : -1
   const written = reportAt < 0 ? streamed : streamed.slice(0, reportAt)
   const tagless = written.endsWith("]") && trailingTag.test(written) ? written.slice(0, written.lastIndexOf("[")).trimEnd() : written
@@ -533,14 +606,19 @@ export function streamable(streamed: string): string {
   if (lead !== "" && lead.length <= maxTagHead && tagHeads.some((head) => head.startsWith(lead.toLowerCase()))) return ""
   const { declared, text: whole } = declaredOf(said)
   const head = declared === "Undeclared" ? lead : whole.trimStart()
-  if (head.startsWith("{") || mayBeCallLine(head)) return ""
+  if (field === undefined ? head.startsWith("{") || mayBeCallLine(head) : !head.startsWith("{")) return ""
   const partial = partialTagAt(whole)
   const text = (partial < 0 ? whole : whole.slice(0, partial)).trimEnd()
-  const at = text.search(writtenCallMarker)
-  if (at >= 0) return text.slice(0, at)
-  const open = text.lastIndexOf("<")
-  const tail = open < 0 ? "" : text.slice(open).replace(/\s+/gu, "").toLowerCase()
-  return tail !== "" && writtenCallHeads.some((head) => head.startsWith(tail)) ? text.slice(0, open) : text
+  const shown = beforeWrittenCall(text)
+  return field === undefined ? shown : jsonFieldStart(shown.trimStart(), field)
+}
+
+export function streamable(streamed: string): string {
+  return shownOf(streamed, undefined)
+}
+
+export function streamableField(streamed: string, field: string): string {
+  return shownOf(streamed, field)
 }
 
 const cardBlock = /(?:^|\n)[ \t]*\[(MAPSCARD|CHECKLIST|WORKFLOW)\][ \t]*\r?\n[ \t]*(\{[^\n]*\})[ \t]*\r?\n[ \t]*\[\/\1\][ \t]*(?=\r?\n|$)/g

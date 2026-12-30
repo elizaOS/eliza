@@ -3,6 +3,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { LaunchDocument } from "@elizaos/agent";
 import type { NativeMessagesPreparationTerms, NativeMessagesReviewTerms } from "../../src/access/auth.vibe";
 
 export function signMessagesReview(terms: NativeMessagesReviewTerms, epoch: number) {
@@ -54,7 +55,7 @@ export interface LaunchOptions {
   readonly callerRole?: "owner" | "user";
   readonly timeZone?: string;
   readonly retention?: { readonly days: number; readonly maxRowsPerRoom: number; readonly intervalMinutes: number };
-  readonly privacy?: { readonly secretSwap: boolean; readonly piiSwap: boolean };
+  readonly privacy?: NonNullable<LaunchDocument["privacy"]>;
   readonly google?: { readonly gmailChanges: boolean; readonly calendarEdits: boolean; readonly driveChanges?: boolean };
   readonly workflowWorker?: { readonly runtimeDir: string; readonly executable: string; readonly sha256: string };
   readonly hostContextRevision?: number;

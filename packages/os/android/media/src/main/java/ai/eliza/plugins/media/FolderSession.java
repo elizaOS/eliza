@@ -1,3 +1,4 @@
+// spec/os/android/files/documentGrants.md, "A rename rebinds the same selection to the provider's returned document only while access allows"
 package ai.eliza.plugins.media;
 
 import java.nio.charset.StandardCharsets;
@@ -177,7 +178,7 @@ public final class FolderSession<U> {
 
   /** {@link #cursorOffset}: the cursor names another folder (or no folder is listed). */
   public static final int OTHER_FOLDER = -1;
-  /** {@link #cursorOffset}: the cursor is malformed, from an older build, or not positive. */
+  /** {@link #cursorOffset}: the cursor is malformed, unrecognized, or not positive. */
   public static final int MALFORMED = -2;
 
   /**

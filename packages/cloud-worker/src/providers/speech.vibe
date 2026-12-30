@@ -362,7 +362,7 @@ effect function speechSettings(): SpeechSettings!ProviderUnreachable!Deployment 
   return settings
 }
 
-effect function pump<A>(reader: Socket.Reader, edges: Edges<A>, closed: Deferred.Deferred<CloseCode>, decode: (chunk: string | Uint8Array) => Decoded<A>): void!! {
+effect function pump<A>(reader: Socket.Reader, writer: Socket.Writer, edges: Edges<A>, closed: Deferred.Deferred<CloseCode>, decode: (chunk: string | Uint8Array) => Decoded<A>): void!! {
   const reading: void!(Socket.SocketError | SpeechFailure) = effect {
     while (true) {
       const chunks = try reader.pull
@@ -380,6 +380,7 @@ effect function pump<A>(reader: Socket.Reader, edges: Edges<A>, closed: Deferred
     if (code !== undefined) {
       try Queue.end(edges)
     } else {
+      try Effect.ignore(writer.write(new Socket.CloseEvent(1000)))
       try Queue.fail(edges, failure._tag === "SocketError" ? new ProviderUnreachable() : failure)
     }
   }
@@ -401,7 +402,7 @@ effect function connected<A>(url: string, version: string, decode: (chunk: strin
   const writer = try socket.writer
   const edges = try Queue.unbounded<A, SpeechFailure | Cause.Done>()
   const closed = try Deferred.make<CloseCode>()
-  fork.scoped pump(reader, edges, closed, decode)
+  fork.scoped pump(reader, writer, edges, closed, decode)
   const write = effect (chunk: string | Uint8Array) => {
     writer.write(chunk) catch effect (failure) => {
       if (failure.reason._tag === "SocketWriteError" && failure.reason.cause instanceof ClosedSocketWrite) throw new ProviderClosedBeforeWrite()

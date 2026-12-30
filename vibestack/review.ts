@@ -4,7 +4,7 @@ import type * as TS from "typescript";
 import { loadConfig } from "./config.ts";
 import { lasting } from "./installed.ts";
 import { readSpecs, isStd, bareQuint as bare, heading, type Import, type Spec, type Story, type Rule } from "./parse.ts";
-import { sha, short, readSrc, indent, writeWhole, citations, tsApi, type Citation, type SrcFile } from "./util.ts";
+import { sha, short, readSrc, indent, writeWhole, citationHeading, citations, citationTargets, tsApi, type Citation, type SrcFile } from "./util.ts";
 import { DECLASSIFY } from "./gen/secrecy.ts";
 
 /**
@@ -287,8 +287,8 @@ const ASKS = {
   "prose changed": "update the model to match, or confirm it already does",
   "model changed": "update the prose to match, or confirm it already does",
   "removed or renamed": "confirm the rule is meant to be gone",
-  "new contract": "confirm its //@ annotations say what the code must guarantee",
-  "contract changed": "confirm its //@ annotations still say what the code must guarantee",
+  "new contract": "confirm its contract annotations say what the code must guarantee",
+  "contract changed": "confirm its contract annotations still say what the code must guarantee",
   "contract removed": "confirm the file is no longer meant to be proved",
 };
 const showCited = (p: Pending) => (p.cited?.length ? `\n      cited by ${p.cited.join(", ")}: read them again against it` : "");
@@ -315,13 +315,16 @@ const readLock = (root: string, file: string, locks: Map<string, Lock>): Lock =>
 /** The ledger key an item to reconcile is recorded under. */
 export const pendingKey = (p: Pending) => p.rule?.key ?? (p.story ? storyKey(p.story) : p.where.includes("  ") ? p.where.slice(p.where.indexOf("  ") + 2) : "@document");
 
-export function citationLookup(root: string, precomputed?: readonly Citation[]) {
+export function citationLookup(root: string, precomputed?: readonly Citation[], bindings: readonly Citation[] = []) {
   let byRule: Map<string, string[]> | undefined;
-  return (file: string, title: string) => {
+  return (file: string, title: string, specs?: readonly ReviewSpec[]) => {
     if (!byRule) {
-      const rows = precomputed ?? citations(root);
+      const rows = [...(precomputed ?? citations(root)), ...bindings];
       byRule = new Map();
-      for (const { spec, heading, at } of rows) {
+      const targets = rows.some((row) => row.literalHeading) ? citationTargets(specs ?? readSpecs(root)) : undefined;
+      for (const row of rows) {
+        const { spec, at } = row;
+        const heading = citationHeading(row, targets);
         const key = `${spec}\0${heading}`;
         const locations = byRule.get(key);
         if (locations) locations.push(at);
@@ -352,6 +355,10 @@ export function pending(root: string, spec: ReviewSpec, specs: readonly ReviewSp
       else rulesByStory.set(r.story, [r]);
     }
   }
+  const affected = (title: string, rules: Rule[]) => [...new Set([
+    ...rules.flatMap((rule) => [...citedAt(spec.file, heading(rule), specs), ...citedAt(spec.file, rule.key, specs)]),
+    ...citedAt(spec.file, title, specs),
+  ])];
   const storyKeys = new Set<string>();
   for (const s of spec.stories) {
     const key = storyKey(s);
@@ -359,7 +366,10 @@ export function pending(root: string, spec: ReviewSpec, specs: readonly ReviewSp
     const storyRules = rulesByStory.get(s.title) ?? [];
     const was = lock[key];
     const status = !storyRules.length ? "story has no rules" : !was ? "new story" : was[0] !== proseFingerprint(s.prose) ? "story changed" : undefined;
-    if (status) out.push({ where: `${spec.file}:${s.line}  ${s.title}`, story: s, status, lines: storyRules.map(heading) });
+    if (status) {
+      const cited = status === "story changed" ? affected(s.title, storyRules) : [];
+      out.push({ where: `${spec.file}:${s.line}  ${s.title}`, story: s, status, lines: storyRules.map(heading), ...cited.length ? { cited } : {} });
+    }
   }
   for (const rule of spec.rules) {
     const [prose, code] = fingerprint(rule);
@@ -383,7 +393,7 @@ export function pending(root: string, spec: ReviewSpec, specs: readonly ReviewSp
       if (outlet.length) note = `${note ?? ""}, and declassifies a secret through ${outlet.join(", ")}`;
     }
     // A rule whose meaning moved is read again with the tests and shell code that cite it, in every package.
-    const cited = status?.includes("changed") ? citedAt(spec.file, heading(rule)) : [];
+    const cited = status?.includes("changed") ? affected(rule.story, [rule]) : [];
     if (status) out.push({ where: `${spec.file}:${rule.line}  ${rule.key}`, rule, status, note, ...cited.length ? { cited } : {} });
   }
   for (const key of Object.keys(lock))
@@ -495,10 +505,10 @@ function contractOf(file: string, code: string, absFile?: string): string[] {
 }
 const contractCache = new WeakMap<object, string[]>();
 /** The contract of every proved src file, under its path from the root: `src/x.ts`, or `apps/app/src/x.ts` in an owner. */
-export const contracts = (root: string, src = readSrc(root)) => new Map(src.filter((u) => u.ts).map((u) => {
+export const contracts = (root: string, src = readSrc(root)) => new Map(src.filter((u) => u.ts || u.python).map((u) => {
   let cached = contractCache.get(u);
   if (!cached) {
-    cached = contractOf(u.file, u.code, path.join(root, u.file));
+    cached = u.python?.lines ?? contractOf(u.file, u.code, path.join(root, u.file));
     contractCache.set(u, cached);
   }
   return [u.file, cached] as const;
@@ -534,7 +544,7 @@ export function acceptContracts(root: string, src = readSrc(root)) {
 export const moved = (todo: Pending[]): string[] => todo.flatMap(({ where, rule, story, lines, status, note }) =>
   rule && (status === "new" || status.includes("changed")) ? [`    "${rule.key}" (${status}${note ?? ""})\n      its prose:\n${indent(rule.prose.trim() || "(only the heading)", 8)}\n      its Quint:\n${indent(rule.code.trim(), 8)}`]
   : story && status !== "story has no rules" ? [`    "${story.title}" (${status})\n      its text:\n${indent(story.prose.trim() || "(only the heading)", 8)}\n      its rules:\n${indent((lines ?? []).join("\n"), 8)}`]
-  : !story && lines ? [`    ${where} (${status})\n      ${status === "document changed" ? "its document" : "its //@ lines"}:\n${indent(lines.join("\n"), 8)}`]
+  : !story && lines ? [`    ${where} (${status})\n      ${status === "document changed" ? "its document" : where.endsWith(".py") ? "its #@ lines" : "its //@ lines"}:\n${indent(lines.join("\n"), 8)}`]
   : []);
 
 export function writeLedger(root: string, ledger: Record<string, Accepted>, lock = readReviewLock(root)) {

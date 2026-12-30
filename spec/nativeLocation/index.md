@@ -28,6 +28,11 @@ pure def lawCachedFixNeedsAgeAllowance(grant: LocationGrant, fix: LocationFix, n
 
 ### A watch reports under the identifier it acquired until that watch is cleared
 
+Opening and leaving a view never wait for a location provider. A watch
+acquires its identifier when registration succeeds. A cached answer may
+arrive before the first live fix. Clearing the watch retires it immediately
+while Android removes the listener in the background.
+
 ```quint
 type LocationWatch = { watchId: str, watching: bool }
 pure val initial: LocationWatch = { watchId: "", watching: false }

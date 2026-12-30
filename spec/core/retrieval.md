@@ -1,6 +1,6 @@
 # Ranked retrieval
 
-Ranked retrieval over the agent's memory, from `retrieval.ts`, `capabilities/retrieval.ts` and `types/search.ts`: the corpus that feeds lexical scoring, and how scored candidates become a result page. Scores are boundary inputs, lexical rank first, then trigram or vector similarity, then recency; the [numeric fixtures](./baseline/numeric-fixtures.json) are the conformance oracle for the BM25 arithmetic.
+Ranked retrieval over the agent's memory, from `retrieval.ts`, `capabilities/retrieval.ts` and `types/search.ts`: the corpus that feeds lexical scoring, and how scored candidates become a result page. Scores are boundary inputs, lexical rank first, then trigram or vector similarity, then recency; BM25 arithmetic is checked by unit tests in `packages/core/test/`.
 
 ## Story: Maintain the corpus
 
@@ -35,7 +35,7 @@ pure def sometimesCorpusHasTerms(c: Corpus): bool = c.terms.length() > 0
 
 For document count N and document frequency n, IDF is `log(1 + (N - n + 0.5)/(n + 0.5))`. Unknown indices, zero frequency and frequency above N return zero. A term contributes `idf * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * length / averageLength))`. Default k1 is 1.2 and b is 0.75. Field boost uses JavaScript `configuredBoost || 1`, so zero falls back to one. Document lengths and frequencies use Uint32 storage. Search scores accumulate in Float32, retain only scores above zero and sort descending, preserving earlier document indices on ties. Phrase search first intersects term-document presence and then checks adjacent token sequences. Message search preserves the source's websearch, trigram, recency and id ordering separately.
 
-This integer model claims no real-number arithmetic: IEEE arithmetic, logarithms, typed-array coercion, Porter2 and Unicode transformation and lexical parsing are checked against the [numeric fixtures](./baseline/numeric-fixtures.json), including the constructor's raw weighted average and incremental append's average over stored Uint32 lengths. Scores enter ranking below as boundary inputs.
+This integer model claims no real-number arithmetic: IEEE arithmetic, logarithms, typed-array coercion, Porter2 and Unicode transformation and lexical parsing are checked by core retrieval tests, including the constructor's raw weighted average and incremental append's average over stored Uint32 lengths. Scores enter ranking below as boundary inputs.
 
 ```quint
 pure def idfHasEvidence(documentCount: int, frequency: int, indexExists: bool): bool = indexExists and frequency > 0 and frequency <= documentCount
