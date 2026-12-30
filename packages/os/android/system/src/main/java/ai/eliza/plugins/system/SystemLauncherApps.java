@@ -197,8 +197,19 @@ public final class SystemLauncherApps {
     }
 
     static String text(CharSequence label, String fallback) {
-        String value = label == null ? "" : label.toString().trim();
+        String value = label == null ? "" : trim(label.toString());
         return value.isEmpty() ? fallback : value;
+    }
+
+    private static String trim(String value) {
+        int start = 0, end = value.length();
+        while (start < end && isSpace(value.charAt(start))) start++;
+        while (end > start && isSpace(value.charAt(end - 1))) end--;
+        return value.substring(start, end);
+    }
+
+    private static boolean isSpace(char c) {
+        return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c);
     }
 
     /** A profile in quiet mode ("work apps paused") or not yet unlocked cannot run its apps. */
