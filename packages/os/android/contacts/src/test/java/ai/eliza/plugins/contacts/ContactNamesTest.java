@@ -8,6 +8,7 @@ import org.junit.Test;
 public class ContactNamesTest {
  @Test public void aNameOfOnlyUnicodeSpacesIsNoName() {
   assertNull(ContactNames.displayName("\u00A0\u2009"));
+  assertNull(ContactNames.displayName("\u0001\u0001"));
   assertNull(ContactNames.displayName("   "));
   assertNull(ContactNames.displayName(null));
  }
