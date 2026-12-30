@@ -186,7 +186,7 @@ public final class VoicemailStore {
   while (end > start && isSpace(value.charAt(end - 1))) end--;
   return value.substring(start, end);
  }
- private static boolean isSpace(char c) { return Character.isWhitespace(c) || Character.isSpaceChar(c); }
+ private static boolean isSpace(char c) { return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c); }
 
  private static Uri uri(long id) { return ContentUris.withAppendedId(VoicemailContract.Voicemails.CONTENT_URI, id); }
 
