@@ -73,15 +73,20 @@ export function measured(p: Point, shape: RouteShape, step: number): Measured {
 }
 
 export function pointIn(text: string): Point | undefined {
-  const found = /^\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*([NS])?\s*,\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*([EW])?\s*$/i.exec(text)
+  const found = /^\s*(?:([NS])\s*)?([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*°?\s*([NS])?\s*,\s*(?:([EW])\s*)?([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*°?\s*([EW])?\s*$/i.exec(text)
   if (found === null) return undefined
+  const hemisphereOf = (prefix: string | undefined, suffix: string | undefined): string | undefined | null =>
+    prefix !== undefined && suffix !== undefined && prefix.toUpperCase() !== suffix.toUpperCase() ? null : prefix ?? suffix
   const signed = (value: string, hemisphere: string | undefined, negative: string): number | undefined => {
     if (hemisphere !== undefined && (value.startsWith("-") || value.startsWith("+"))) return undefined
     const magnitude = Number(value)
     return hemisphere?.toUpperCase() === negative ? -magnitude : magnitude
   }
-  const lat = signed(found[1] ?? "", found[2], "S")
-  const lng = signed(found[3] ?? "", found[4], "W")
+  const latHemisphere = hemisphereOf(found[1], found[3])
+  const lngHemisphere = hemisphereOf(found[4], found[6])
+  if (latHemisphere === null || lngHemisphere === null) return undefined
+  const lat = signed(found[2] ?? "", latHemisphere, "S")
+  const lng = signed(found[5] ?? "", lngHemisphere, "W")
   if (lat === undefined || lng === undefined || !Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined
   return { lat: Math.round(lat * 1e6) || 0, lng: Math.round(lng * 1e6) || 0 }
 }
