@@ -1,6 +1,7 @@
 // spec/core/security.md, "Story: Admit content and outbound data"; spec/core/security.md, "A secret never appears in a log line"; spec/core/diagnostics.md, "A renderer's log line redacts its trailing arguments as the host sink does"
 import { redactionMarker } from "../../gen/core__security.effect.vibe"
 import { defineOwnValue } from "../utils/type-guards.vibe"
+import { tailWellFormed, truncateWellFormed } from "../utils/unicode.vibe"
 
 export const REDACTION_FAILED_VALUE = "[REDACTED: redaction failed]"
 
@@ -192,8 +193,8 @@ function maskSensitiveToken(token: string): string {
   if (token.length < SENSITIVE_TEXT_MIN_LENGTH) {
     return "***"
   }
-  const start = token.slice(0, SENSITIVE_TEXT_KEEP_START)
-  const end = token.slice(-SENSITIVE_TEXT_KEEP_END)
+  const start = truncateWellFormed(token, SENSITIVE_TEXT_KEEP_START)
+  const end = tailWellFormed(token, SENSITIVE_TEXT_KEEP_END)
   return `${start}…${end}`
 }
 

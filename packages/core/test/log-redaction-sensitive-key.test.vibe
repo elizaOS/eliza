@@ -1,6 +1,6 @@
 // spec/core/security.md, "A secret never appears in a log line"
 import { assert, it } from "@effect/vitest"
-import { isSensitiveLogKey } from "../src/security/log-redaction.vibe"
+import { isSensitiveLogKey, redactSensitiveLogText } from "../src/security/log-redaction.vibe"
 
 it('cookie, jwt and bearer keys are sensitive in any position, not only exact or suffix (spec/core/security.md, "A secret never appears in a log line")', () => {
   for (const key of [
@@ -18,4 +18,10 @@ it('cookie, jwt and bearer keys are sensitive in any position, not only exact or
   for (const key of ["monkey", "author", "tokenCount", "maxTokens", "sessionCount"]) {
     assert.strictEqual(isSensitiveLogKey(key), false, key)
   }
+})
+
+it('a masked sensitive value never splits a surrogate pair at either kept end (spec/core/security.md, "A secret never appears in a log line")', () => {
+  const key = "pass" + "word"
+  assert.strictEqual(redactSensitiveLogText(`${key}="${"a".repeat(5)}\u{1F600}${"b".repeat(12)}"`), `${key}="${"a".repeat(5)}…bbbb"`)
+  assert.strictEqual(redactSensitiveLogText(`${key}="${"a".repeat(13)}\u{1F600}bbb"`), `${key}="aaaaaa…bbb"`)
 })
