@@ -32,7 +32,7 @@ public final class ContactsCatalog {
  private static String text(String value)throws Incomplete{if(value==null)return "";if(value.length()>1024)throw new Incomplete(FIELD_TOO_LONG);return value;}
  private static void offMain(){if(Looper.myLooper()==Looper.getMainLooper())throw new IllegalStateException("Contacts reads must run off the main thread");}
  public static void queryBounds(String query,int limit){if(query==null||query.length()>128||query.indexOf('\0')>=0||limit<1||limit>200)throw new IllegalArgumentException("Invalid Contacts query");}
- public static Uri searchUri(String query){return query.isBlank()?ContactsContract.Contacts.CONTENT_URI:Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_FILTER_URI,Uri.encode(query.trim()));}
+ public static Uri searchUri(String query){String stripped=query.replaceAll("^[\\p{Z}\\s]+|[\\p{Z}\\s]+$","");return stripped.isEmpty()?ContactsContract.Contacts.CONTENT_URI:Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_FILTER_URI,Uri.encode(stripped));}
  public static int admitRecordBytes(int used,String record){int next=used+record.getBytes(java.nio.charset.StandardCharsets.UTF_8).length+1;if(next>1024*1024)throw new IllegalStateException("Contact page too large; narrow the search");return next;}
  /** The page boundary changed after the cursor was issued; read again from the first page. */
  public static final class StaleCursor extends IllegalStateException {
