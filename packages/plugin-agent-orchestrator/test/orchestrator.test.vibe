@@ -266,6 +266,7 @@ import {
   mineCandidatePaths,
   orderAdmissionQueue,
   parseCompletionEnvelope,
+  parseJudgeResponse,
   preparePiProviderRoute,
   readOutputArtifactSlice,
   registerBuiltApp,
@@ -2161,4 +2162,10 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok((sessionDetail.text ?? "").includes("goal: Migrate auth service and pass unit tests"), "detail lookup by sessionId shows the archived task goal")
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
+})
+
+it.effect("Non-JSON verifier verdict reason never splits a surrogate pair at its bound", effect () => {
+  const failure = try Effect.flip(parseJudgeResponse(`${"a".repeat(199)}\u{1F600}tail`))
+  assert.isTrue(failure.reason.isWellFormed())
+  assert.strictEqual(failure.reason, `Verifier returned a non-JSON verdict: ${"a".repeat(199)}`)
 })
