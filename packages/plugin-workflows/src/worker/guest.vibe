@@ -43,12 +43,20 @@ module node {
       const limit = typeof maxChars === "number" && Number.isFinite(maxChars) && maxChars >= 0 ? Math.floor(maxChars) : 12000;
       if (limit <= 0) return "";
       if (text.length <= limit) return text;
+      const boundedPart = (part) => {
+        let kept = part;
+        const first = kept.charCodeAt(0);
+        if (first >= 0xdc00 && first <= 0xdfff) kept = kept.slice(1);
+        const last = kept.charCodeAt(kept.length - 1);
+        if (last >= 0xd800 && last <= 0xdbff) kept = kept.slice(0, -1);
+        return kept;
+      };
       const marker = "\\n...[compacted " + (text.length - limit) + " chars of " + text.length + "]...\\n";
-      if (marker.length >= limit) return text.slice(0, limit);
+      if (marker.length >= limit) return boundedPart(text.slice(0, limit));
       const budget = limit - marker.length;
       const head = Math.ceil(budget * 0.6);
       const tail = budget - head;
-      return (tail > 0 ? text.slice(0, head) + marker + text.slice(text.length - tail) : text.slice(0, head) + marker).slice(0, limit);
+      return boundedPart(tail > 0 ? boundedPart(text.slice(0, head)) + marker + boundedPart(text.slice(text.length - tail)) : boundedPart(text.slice(0, head)) + marker);
     };
     return Object.freeze({
       input: parse(input),

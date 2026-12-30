@@ -2185,8 +2185,10 @@ it.live('Bound workflow budgets, compact oversized context, execute parallel DAG
   const batchGenSource = `import type { WorkflowContext } from "eliza-workflow"
 export default async function (ctx: WorkflowContext) {
   const packed = ctx.compact("A".repeat(400), 120)
+  const packedAstral = ctx.compact("A".repeat(50) + "\u{1F600}" + "B".repeat(314) + "\u{1F600}" + "C".repeat(32), 120)
+  const packedSmall = ctx.compact("A".repeat(9) + "\u{1F600}" + "B", 10)
   const answers = await ctx.generateBatch("fanout", [{ prompt: "First", fast: true }, { prompt: "Second", fast: true }])
-  return { packedLen: packed.length, answers }
+  return { packedLen: packed.length, packedAstralLen: packedAstral.length, packedSmallLen: packedSmall.length, answers }
 }
 `
   const genSaved = try rig.request("/api/workflow/workflows", {
@@ -2236,7 +2238,7 @@ export default async function (ctx: WorkflowContext) {
     compactUsesLargeTier: bigDraftCall?.modelClass === "TEXT_LARGE",
     compactBounded: (bigDraftCall?.prompt.length ?? 999999) < 13_500 && bigDraftCall?.prompt.includes("compactedFromChars") === true,
     overBudgetFailed: overDone.status === "failed" && (overDone.error ?? "").includes("budget"),
-    genDone: [genDone.status, genDone.output?.includes('"packedLen":120')],
+    genDone: [genDone.status, genDone.output?.includes('"packedLen":120') && genDone.output?.includes('"packedAstralLen":118') && genDone.output?.includes('"packedSmallLen":9')],
     staticPrefixesMatch: prefixA === prefixB && prefixA.length > 400,
     compactedHelper: [compactedCheck.compacted, compactedCheck.retainedChars <= 200],
     actionOpt: [workflowAction.toolSchemaStrict, workflowAction.cacheStable, paramsSorted, inputOpenObject, (workflowAction.descriptionCompressed?.length ?? 999) < 350, listResult.promptDataMode, summaryLine],
