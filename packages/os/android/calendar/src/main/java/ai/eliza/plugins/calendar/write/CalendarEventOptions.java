@@ -23,7 +23,7 @@ public final class CalendarEventOptions {
  private CalendarEventOptions(String title, String description, String location, long begin, long end, boolean allDay, String timeZone, String rrule) {
   this.title = title; this.description = description; this.location = location; this.begin = begin; this.end = end; this.allDay = allDay; this.timeZone = timeZone; this.rrule = rrule;
  }
- private static boolean isSpace(char c) { return Character.isWhitespace(c) || Character.isSpaceChar(c); }
+ private static boolean isSpace(char c) { return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c); }
  private static String trimSpaces(String value) {
   int start = 0, end = value.length();
   while (start < end && isSpace(value.charAt(start))) start++;
