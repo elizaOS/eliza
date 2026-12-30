@@ -20,7 +20,9 @@ export function safeMailLink(value: unknown): GmailLink | null {
     hasCredentials: url !== null && (url.username !== "" || url.password !== ""),
   })
   if (!kept || url === null) return null
-  const shown = replaceAsciiControlChars(text).replace(/\s+/g, " ").trim().slice(0, 200)
+  const bounded = replaceAsciiControlChars(text).replace(/\s+/g, " ").trim().slice(0, 200)
+  const last = bounded.charCodeAt(bounded.length - 1)
+  const shown = last >= 0xd800 && last <= 0xdbff ? bounded.slice(0, -1) : bounded
   return { href: url.href, text: shown === "" ? url.hostname : shown }
 }
 
