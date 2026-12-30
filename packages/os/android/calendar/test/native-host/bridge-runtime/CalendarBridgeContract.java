@@ -53,6 +53,8 @@ public final class CalendarBridgeContract {
   Plugin.permission=com.getcapacitor.PermissionState.GRANTED;host.provider.instances=2001;
   PluginCall list=call(new JSObject().put("begin",0).put("end",100));plugin.list(list);status(list,"ready");require(list.result.getBoolean("truncated")&&list.result.getJSONArray("events").length()==2000,"Host bound not applied");
   PluginCall invalid=call(new JSObject().put("begin",100).put("end",100));int before=host.provider.reads;plugin.list(invalid);require(invalid.error!=null&&host.provider.reads==before,"Invalid range reached provider");
+  // A title of only unicode spaces is no title: save refuses it before any provider write.
+  PluginCall blankTitle=call(new JSObject().put("title","\u00A0\u2003").put("begin",1000L).put("end",2000L).put("calendarId","1"));plugin.save(blankTitle);require(blankTitle.error!=null&&host.provider.inserts==0,"Unicode-blank event title was admitted");
   JSObject event=new JSObject().put("title","Owned fixture").put("begin",86400000L).put("end",172800000L).put("allDay",true).put("timeZone","UTC").put("rrule","FREQ=DAILY;COUNT=2");
   String id="afc732b3-416e-4dd3-98ce-0bd854106c46";
   host.provider.readback=false;PluginCall save=call(new JSObject().put("event",event).put("calendarId","1").put("creationId",id));dispatch(plugin,"saveOptions",save);status(save,"unknown");require(host.provider.inserts==1,"One dispatched creation");require(host.provider.lastPrefix.equals(prefix+"options/"+id),"Installed option URI changed");require(host.stores.containsKey(journal+"-options"),"Installed options journal changed");
