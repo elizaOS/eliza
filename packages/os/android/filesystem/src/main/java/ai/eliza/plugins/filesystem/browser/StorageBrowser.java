@@ -65,10 +65,11 @@ public final class StorageBrowser {
  static boolean isLink(File file){return Files.isSymbolicLink(file.toPath());}
  static boolean exists(File file){return Files.exists(file.toPath(),LinkOption.NOFOLLOW_LINKS);}
  static boolean isDirectory(File file){return Files.isDirectory(file.toPath(),LinkOption.NOFOLLOW_LINKS);}
- private static boolean isSpace(char c){return Character.isWhitespace(c)||Character.isSpaceChar(c);}
+ private static boolean isSpace(char c){return Character.isWhitespace(c)||Character.isSpaceChar(c)||c=='\uFEFF'||c=='\u200B';}
+ private static boolean hasUnpairedSurrogate(String value){for(int i=0;i<value.length();i++){char c=value.charAt(i);if(Character.isHighSurrogate(c)){if(i+1>=value.length()||!Character.isLowSurrogate(value.charAt(i+1)))return true;i++;}else if(Character.isLowSurrogate(c))return true;}return false;}
  static String validName(String value){
   if(value==null||value.isEmpty()||isSpace(value.charAt(0))||isSpace(value.charAt(value.length()-1)))throw new IllegalArgumentException("Invalid name");String name=value.trim();
-  if(name.isEmpty()||!name.equals(value)||name.length()>255||name.equals(".")||name.equals("..")||name.indexOf('/')>=0||name.indexOf('\\')>=0||name.chars().anyMatch(c->c<0x20||c==0x7f))throw new IllegalArgumentException("Invalid name");
+  if(name.isEmpty()||!name.equals(value)||name.length()>255||name.equals(".")||name.equals("..")||name.indexOf('/')>=0||name.indexOf('\\')>=0||name.chars().anyMatch(c->Character.isISOControl(c))||hasUnpairedSurrogate(name))throw new IllegalArgumentException("Invalid name");
   return name;
  }
  String relative(File file)throws IOException{String base=root.getCanonicalPath(),path=file.getCanonicalPath();return path.equals(base)?"":path.substring(base.length()+1).replace(File.separatorChar,'/');}
