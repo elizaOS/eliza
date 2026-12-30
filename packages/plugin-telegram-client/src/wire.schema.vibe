@@ -207,7 +207,13 @@ export const StatusWire = Schema.Struct({
   code: Schema.optionalKey(CodeWire),
   passwordHint: Schema.optionalKey(Text),
   qrUrl: Schema.optionalKey(Text),
-})
+}).check(Schema.makeFilter((status) =>
+  status.configured
+  || (status.user === undefined
+    && status.code === undefined
+    && status.passwordHint === undefined
+    && status.qrUrl === undefined),
+))
 
 export const ReactionWire = Schema.Struct({ emoji: Text, count: Count, chosen: Schema.Boolean })
 
