@@ -53,6 +53,12 @@ function point(at: { readonly lat: number; readonly lng: number }) {
   return { latitude: lat, longitude: lng }
 }
 
+export function boundedPlaceLabel(name: string): string {
+  const bounded = name.trim().slice(0, 300)
+  const last = bounded.charCodeAt(bounded.length - 1)
+  return last >= 0xd800 && last <= 0xdbff ? bounded.slice(0, -1) : bounded
+}
+
 // spec/maps/screen/index.md, "No place reaches the agent without the owner's approval of that place"
 function readOf(state: State, place: number, operation: MapsReadSelected, store: AtlasStore): Read | undefined {
   const spot = store.spot(place)
@@ -60,7 +66,7 @@ function readOf(state: State, place: number, operation: MapsReadSelected, store:
   if (spot === undefined || spot.google || coverage === undefined || !coverage.available) return undefined
   if (operation.target.kind === "map-place") {
     const provider = { providerId: spot.providerId === "" ? coverage.providerId : spot.providerId, providerRevision: coverage.revision, attribution: coverage.attribution }
-    const label = (state.saved.find((entry) => entry.place === place)?.name ?? spot.name).trim().slice(0, 300)
+    const label = boundedPlaceLabel(state.saved.find((entry) => entry.place === place)?.name ?? spot.name)
     return readResult<"maps_read_selected">(operation, { kind: "maps_read_selected", version: 1, target: operation.target, fields: { kind: "map-place", ...provider, label, coordinate: point(spot.at) } })
   }
   const { way, observation } = routeOf(state, store)
