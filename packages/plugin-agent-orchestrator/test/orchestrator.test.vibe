@@ -244,10 +244,12 @@ import {
   captureGitBaseline,
   captureWorkspaceChangeSet,
   classifyIpLiteral,
+  cleanForChat,
   codingAgentExamplesProvider,
   codingSessionChangesProvider,
   collectFsObservedFiles,
   compactContextWindow,
+  compactProgressText,
   createAgentOrchestratorPlugin,
   createCredentialBridgeToken,
   createDeterministicLanePlan,
@@ -258,6 +260,7 @@ import {
   enforcePiProviderCredentialIsolation,
   ensureTaskWorkdir,
   estimateTextTokens,
+  extractCompletionSummary,
   forwardableSubAgentEnv,
   generateDefaultAcceptanceCriteria,
   laneReadiness,
@@ -2161,4 +2164,12 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok((sessionDetail.text ?? "").includes("goal: Migrate auth service and pass unit tests"), "detail lookup by sessionId shows the archived task goal")
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
+})
+
+it.effect('Relay truncation never splits a surrogate pair (spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets")', effect () => {
+  const input = `${"a".repeat(6)}\u{1F600}tail`
+  assert.strictEqual(cleanForChat(input, 10), `${"a".repeat(6)}...`)
+  assert.strictEqual(extractCompletionSummary(input, 10), `${"a".repeat(6)}...`)
+  assert.strictEqual(compactProgressText(input, 10), `${"a".repeat(6)}...`)
+  assert.isTrue(cleanForChat(input, 10).isWellFormed())
 })
