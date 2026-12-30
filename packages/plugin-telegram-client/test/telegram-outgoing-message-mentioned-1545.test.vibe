@@ -1,0 +1,15 @@
+// spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import { MessageWire } from "../src/wire.schema.vibe"
+
+it("no outgoing Telegram message is shown claiming it mentions its owner", () => {
+  const decode = Schema.decodeUnknownOption(MessageWire)
+  const message = {
+    id: 104, chat: "chat:3001", from: "user:2002", date: 1730002050,
+    text: "@anasilva can you bring dessert?", out: false, mentioned: true, reactions: [],
+  }
+  assert.isTrue(Option.isNone(decode({ ...message, out: true, from: "user:1001" })))
+  assert.isTrue(Option.isSome(decode(message)))
+  assert.isTrue(Option.isSome(decode({ ...message, out: true, mentioned: false, from: "user:1001" })))
+  assert.isTrue(Option.isSome(decode({ ...message, mentioned: false })))
+})
