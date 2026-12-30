@@ -93,7 +93,7 @@ export const WebPageWire = Schema.Struct({
 })
 
 export const InlineButtonWire = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("callback"), text: Text, data: Text }),
+  Schema.Struct({ kind: Schema.Literal("callback"), text: Text, data: Schema.String.check(Schema.isMaxLength(64)) }),
   Schema.Struct({ kind: Schema.Literal("url"), text: Text, url: Text }),
   Schema.Struct({ kind: Schema.Literal("webApp"), text: Text, url: Text }),
   Schema.Struct({ kind: Schema.Literal("switchInline"), text: Text, query: Text, samePeer: Schema.optionalKey(Schema.Boolean) }),
