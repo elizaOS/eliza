@@ -91,6 +91,10 @@ const run = async () => {
   }
   const event = (payload) => write({ type: "stream_event", event: payload })
   const delta = (text) => event({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } })
+  if (prompt === "stderr astral") {
+    process.stderr.write("x".repeat(499) + "\u{1F600}tail")
+    process.exit(3)
+  }
   if (prompt === "oversized event") {
     await delta("x".repeat(1_048_576))
     return
@@ -415,6 +419,13 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       const terminal = await handleTextSmall(runtime, { prompt: "oversized terminal", stream: true, maxTokens: 90_000 }) as TextStreamResult
       const refused = await Promise.allSettled([terminal.text, terminal.usage, terminal.finishReason])
       assert.deepEqual(refused.map((part) => part.status), ["rejected", "rejected", "rejected"])
+      const stderrStream = (await handleTextSmall(runtime, { prompt: "stderr astral", stream: true, maxTokens: 90_000 })) as TextStreamResult
+      const [stderrText] = await Promise.allSettled([stderrStream.text, stderrStream.usage, stderrStream.finishReason])
+      const stderrRefusal = stderrText?.status === "rejected" ? stderrText.reason : undefined
+      const stderrMessages: string[] = []
+      for (let cause: unknown = stderrRefusal; cause instanceof Error; cause = cause.cause) stderrMessages.push(cause.message)
+      assert.include(stderrMessages.join("\n"), `[Anthropic CLI] claude -p stream failed (exit 3): ${"x".repeat(499)}`)
+      assert.isTrue(stderrMessages.every((message) => message.isWellFormed()))
     })
   }, 30_000)
 

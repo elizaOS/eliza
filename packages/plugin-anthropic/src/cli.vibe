@@ -274,7 +274,7 @@ module node {
           if (exitCode !== 0 || !completed || terminal === undefined) {
             const stderrText = Buffer.concat(stderrChunks).toString("utf-8")
             throw new Error(
-              `[Anthropic CLI] claude -p stream failed (exit ${exitCode}): ${stderrText.slice(0, 500)}`,
+              `[Anthropic CLI] claude -p stream failed (exit ${exitCode}): ${truncateWellFormed(stderrText, 500)}`,
             )
           }
           controller.enqueue(terminal)
