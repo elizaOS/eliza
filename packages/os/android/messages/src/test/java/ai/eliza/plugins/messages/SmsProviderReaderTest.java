@@ -329,7 +329,7 @@ public final class SmsProviderReaderTest {
   @Override public boolean onCreate() { return true; }
   @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
    MatrixCursor cursor = new MatrixCursor(projection);
-   cursor.addRow(new Object[] { "\u2003\u2003" });
+   cursor.addRow(new Object[] { "\u00a0\u202f" });
    return cursor;
   }
   @Override public String getType(Uri uri) { return null; }
