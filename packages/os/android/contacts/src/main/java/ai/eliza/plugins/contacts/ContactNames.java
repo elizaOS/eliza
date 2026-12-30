@@ -88,7 +88,7 @@ public final class ContactNames {
  }
 
  private static boolean isSpace(char c) {
-  return Character.isWhitespace(c) || Character.isSpaceChar(c);
+  return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c);
  }
 
  /** The Contacts thumbnail as a {@code data:image/jpeg;base64,} URI of at most {@link #MAX_PHOTO_BYTES}, or null. */
