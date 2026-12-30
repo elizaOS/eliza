@@ -10,6 +10,7 @@ import {
   type DigestResult, type PhoneStep, type PhoneWorkflowSpec, type WorkflowNoticeRoute, type WorkflowRequest,
   WorkflowIntentConflict, WorkflowIntentUnreadable,
 } from "../src/index.vibe"
+import { latestRetainedBrief } from "../src/digests/inbox.vibe"
 
 it.effect('Compact oversized step outputs, plan parallel DAG waves without crossing barriers, and route model tiers (spec/workflow/budget.md, "Step context compaction bounds every prompt input to the configured window"; spec/workflow/budget.md, "Parallel DAG waves batch only ready non-barrier steps"; spec/workflow/budget.md, "Fast evaluations and short step drafts route to the fast model tier")', effect () => {
   const short = compactStepOutput("hello world", 500)
@@ -372,4 +373,15 @@ it.effect('Exercise workflow-client HTTP protocol, intent store custody, and ope
       helpers: ["missed", "Workflow needs clarification: add a step", true],
     }))
   }
+})
+
+it('A retained digest brief never splits a surrogate pair when clipping its summary or agent name (spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored")', () => {
+  const brief = latestRetainedBrief([{
+    cursor: 1, runId: "run-1", workflowId: "wf-1", workflowVersionId: "v1", templateVersion: "t1",
+    scheduledAt: "2026-12-01T08:00:00.000Z", source: {}, status: "completed",
+    startedAt: "2026-12-01T08:00:00.000Z", completedAt: "2026-12-01T08:01:00.000Z",
+    output: { summary: `${"a".repeat(1998)}\u{1F600}${"b".repeat(10)}` }, error: null,
+  }], `${"a".repeat(198)}\u{1F600}${"b".repeat(10)}`)
+  assert.strictEqual(brief?.summary, `${"a".repeat(1998)}…`)
+  assert.strictEqual(brief?.agent, `${"a".repeat(198)}…`)
 })

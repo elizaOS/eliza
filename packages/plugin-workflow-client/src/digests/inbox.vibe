@@ -193,7 +193,10 @@ export function missedRunNowOffers(results: readonly DigestResult[], loops: read
 }
 
 function clipText(text: string, maximum: number): string {
-  return text.length <= maximum ? text : `${text.slice(0, maximum - 1).trimEnd()}…`
+  if (text.length <= maximum) return text
+  const cut = text.slice(0, maximum - 1)
+  const last = cut.charCodeAt(cut.length - 1)
+  return `${(last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut).trimEnd()}…`
 }
 
 export function latestRetainedBrief(results: readonly DigestResult[] | undefined, agent = "Your agent"): RetainedDigestSummary | undefined {
