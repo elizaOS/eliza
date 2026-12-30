@@ -194,7 +194,7 @@ public final class BrowserTabHostConfig {
     require(new LinkedHashSet<>(List.of(downloadPreferences, retiredProfilePreferences, noticePreferences)).size() == 3,
         "preference files must be distinct");
     for (String name : new String[] {appName, hostName, browserName, logTag})
-      require(name != null && !name.isBlank() && name.length() <= 40 && name.chars().noneMatch(c -> c < 32 || c == 127),
+      require(name != null && name.codePoints().anyMatch(c -> c > ' ' && !Character.isSpaceChar(c)) && name.length() <= 40 && name.chars().noneMatch(c -> c < 32 || c == 127),
           "name");
     for (String scheme : hostSchemes)
       require(scheme != null && scheme.matches(SCHEME) && !scheme.equals("http") && !scheme.equals("https"),
