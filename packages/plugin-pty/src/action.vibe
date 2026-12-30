@@ -1,5 +1,5 @@
 // spec/pty/policy.md, "PTY_SESSION drives store sessions from chat for the owner alone"; spec/pty/policy.md, "The chat action reads, waits and resizes within fixed bounds"; spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"; spec/pty/policy.md, "Store sessions belong to the operator, not to a self-reported client"
-import { defineAction, serviceOf as lookupService, type IAgentRuntime, type Refused } from "@elizaos/core"
+import { defineAction, serviceOf as lookupService, truncateWellFormed, type IAgentRuntime, type Refused } from "@elizaos/core"
 import type { MaybeInt, MaybeText } from "../gen/core__actionInput.effect.vibe"
 import { clampOutputChars, ptySession, validTerminalGeometry } from "../gen/pty__policy.effect.vibe"
 import { chatOwner } from "./senders.auth.vibe"
@@ -49,7 +49,7 @@ export const ptySessionAction = defineAction(ptySession, {
   },
   summarize: (result, params) => {
     const op = typeof params.action === "string" ? params.action : "unknown"
-    const sid = typeof params.sessionId === "string" ? ` ${params.sessionId.slice(0, 8)}` : ""
+    const sid = typeof params.sessionId === "string" ? ` ${truncateWellFormed(params.sessionId, 8)}` : ""
     return `PTY_SESSION ${op}${sid} [${result?.success ? "ok" : "err"}]`
   },
   validate: (runtime) => Promise.resolve(serviceOf(runtime) !== undefined),

@@ -948,4 +948,13 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
       assert.equal(typeof isBunRuntime(), "boolean")
     })
   })
+
+  it("never splits a surrogate pair in the summarized session id", () => {
+    const summary = ptySessionAction.summarize?.(
+      { success: true } as never,
+      { action: "read", sessionId: `${"a".repeat(7)}\u{1F600}tail` },
+    )
+    expect(summary).toBe(`PTY_SESSION read ${"a".repeat(7)} [ok]`)
+    expect(summary?.isWellFormed()).toBe(true)
+  })
 })
