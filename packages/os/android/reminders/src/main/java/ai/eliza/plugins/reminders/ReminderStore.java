@@ -44,6 +44,11 @@ final class ReminderStore {
  private void cancelAlarm(Context context,String id,String occurrence){effect(()->context.getSystemService(AlarmManager.class).cancel(pending(context,id,occurrence)));}
  private void cancelNotification(Context context,String id){effect(()->context.getSystemService(NotificationManager.class).cancel(configuration.notificationTag(id),0));}
  static boolean validId(String id) { return id != null && id.matches("[A-Za-z0-9_-]{1,100}"); }
+ private static boolean isSpace(char c) { return Character.isWhitespace(c) || Character.isSpaceChar(c); }
+ /** A title of only unicode spaces is blank, like an ASCII-blank title. */
+ static boolean blankTitle(String title) { for (int i = 0; i < title.length(); i++) if (!isSpace(title.charAt(i))) return false; return true; }
+ /** Title with unicode-space padding removed like ASCII padding. */
+ static String trimUnicodeSpaces(String title) { int start = 0, end = title.length(); while (start < end && isSpace(title.charAt(start))) start++; while (end > start && isSpace(title.charAt(end - 1))) end--; return title.substring(start, end); }
  /** Refusal before any write: the reminder ID is absent unless it already existed. */
  static final class StorageFull extends IllegalArgumentException { StorageFull() { super("Reminder storage is full. Complete or cancel an existing reminder before adding another."); } }
  void channel(Context context) {
@@ -435,11 +440,11 @@ final class ReminderStore {
  }
  /** Undated to-do: no instant, no AlarmManager entry, no notification. */
  synchronized JSONObject saveTodo(Context context,String id,String title,String body)throws JSONException{
-  if (!validId(id) || title == null || title.trim().isEmpty() || title.length() > 200 || body == null || body.length() > 4000 || title.indexOf(0)>=0 || body.indexOf(0)>=0) throw new IllegalArgumentException("Use a valid to-do ID, title up to 200 characters, and details up to 4000 characters");
+  if (!validId(id) || title == null || blankTitle(title) || title.length() > 200 || body == null || body.length() > 4000 || title.indexOf(0)>=0 || body.indexOf(0)>=0) throw new IllegalArgumentException("Use a valid to-do ID, title up to 200 characters, and details up to 4000 characters");
   JSONObject previous=read(context,id);
   if(previous!=null){
    // A retried save of the same to-do is idempotent; any other existing ID is refused.
-   if(previous.optBoolean("undated")&&previous.getString("title").equals(title.trim())&&previous.getString("body").equals(body))return previous;
+   if(previous.optBoolean("undated")&&previous.getString("title").equals(trimUnicodeSpaces(title))&&previous.getString("body").equals(body))return previous;
    throw new IllegalArgumentException("Reminder ID already exists");
   }
   SharedPreferences preferences=prefs(context);String reclaimedId=null;
@@ -451,7 +456,7 @@ final class ReminderStore {
    }
    if(reclaimedId==null)throw new StorageFull();
   }
-  JSONObject record=new JSONObject().put("id",id).put("title",title.trim()).put("body",body).put("status","todo").put("mode","none").put("undated",true)
+  JSONObject record=new JSONObject().put("id",id).put("title",trimUnicodeSpaces(title)).put("body",body).put("status","todo").put("mode","none").put("undated",true)
    .put("createdAt",System.currentTimeMillis()).put("occurrenceId",UUID.randomUUID().toString()).put("history",new JSONArray());
   SharedPreferences.Editor write=preferences.edit().putString(id,record.toString());if(reclaimedId!=null)write.remove(reclaimedId);
   if(!write.commit())throw new IllegalStateException("To-do could not be saved");
@@ -551,7 +556,7 @@ final class ReminderStore {
     JSONObject fields=operation.getJSONObject("fields");exactKeys(fields,"title","body","schedule");
     if(!(fields.opt("title") instanceof String)||!(fields.opt("body") instanceof String))throw new IllegalArgumentException("Invalid reminder text");
     String title=fields.getString("title"),body=fields.getString("body");
-    if(title.isEmpty()||!title.equals(title.trim())||title.length()>200||body.length()>4000||title.indexOf(0)>=0||body.indexOf(0)>=0)throw new IllegalArgumentException("Invalid reminder text");
+    if(blankTitle(title)||!title.equals(trimUnicodeSpaces(title))||title.length()>200||body.length()>4000||title.indexOf(0)>=0||body.indexOf(0)>=0)throw new IllegalArgumentException("Invalid reminder text");
     JSONObject timing=fields.getJSONObject("schedule");exactKeys(timing,"at","dueAt","alertMinutes","recurrence");Object instant=timing.get("at");
     if(!(instant instanceof Number)||!Double.isFinite(((Number)instant).doubleValue())||((Number)instant).doubleValue()<0||((Number)instant).doubleValue()>8640000000000000L||((Number)instant).doubleValue()!=((Number)instant).longValue())throw new IllegalArgumentException("Invalid reminder instant");
     JSONObject recurrence=timing.isNull("recurrence")?null:timing.getJSONObject("recurrence");
@@ -560,9 +565,9 @@ final class ReminderStore {
    }else if(type.equals("reminder_update")){
     if("cancelled".equals(row.optString("status")))throw new IllegalArgumentException("Reminder is no longer active");
     JSONObject fields=operation.getJSONObject("fields");if(fields.has("schedule"))exactKeys(fields,"title","body","schedule");else exactKeys(fields,"title","body");
-    if(!(fields.opt("title") instanceof String)||!(fields.opt("body") instanceof String))throw new IllegalArgumentException("Invalid reminder fields");String title=fields.getString("title"),body=fields.getString("body");if(title.trim().isEmpty()||title.length()>200||body.length()>4000||title.indexOf(0)>=0||body.indexOf(0)>=0)throw new IllegalArgumentException("Invalid reminder text");
+    if(!(fields.opt("title") instanceof String)||!(fields.opt("body") instanceof String))throw new IllegalArgumentException("Invalid reminder fields");String title=fields.getString("title"),body=fields.getString("body");if(blankTitle(title)||title.length()>200||body.length()>4000||title.indexOf(0)>=0||body.indexOf(0)>=0)throw new IllegalArgumentException("Invalid reminder text");
     if(fields.has("schedule")){JSONObject schedule=fields.getJSONObject("schedule");if(schedule.has("dueAt")||schedule.has("alertMinutes"))exactKeys(schedule,"at","recurrence","dueAt","alertMinutes");else exactKeys(schedule,"at","recurrence");Object at=schedule.get("at");if(!(at instanceof Number)||!Double.isFinite(((Number)at).doubleValue())||((Number)at).doubleValue()>8640000000000000L||((Number)at).doubleValue()<0||((Number)at).doubleValue()!=((Number)at).longValue())throw new IllegalArgumentException("Invalid reminder instant");JSONObject recurrence=schedule.isNull("recurrence")?null:schedule.getJSONObject("recurrence");if(recurrence!=null){exactKeys(recurrence,"rule","zone","date","time","leadMinutes");Object lead=recurrence.get("leadMinutes");if(!(lead instanceof Number)||((Number)lead).doubleValue()!=((Number)lead).intValue())throw new IllegalArgumentException("Invalid reminder lead");}JSONObject timing=explicitTiming(schedule,((Number)at).longValue(),recurrence);if(target.has("timingVersion")&&timing==null)throw new IllegalArgumentException("Explicit reminder timing must be preserved");if(!noAlert(timing)&&!allowed(context))throw new IllegalStateException("Reminder notification permission required");schedule(context,id,title,body,((Number)at).longValue(),recurrence,timing);}
-    else{row.put("title",title.trim()).put("body",body);if(!prefs(context).edit().putString(id,row.toString()).commit())throw new IllegalStateException("Reminder save failed");if("posted".equals(row.optString("status")))effect(()->{try{postNotification(context,id,row,row.getString("occurrenceId"));}catch(JSONException e){throw new IllegalStateException(e);}});}
+    else{row.put("title",trimUnicodeSpaces(title)).put("body",body);if(!prefs(context).edit().putString(id,row.toString()).commit())throw new IllegalStateException("Reminder save failed");if("posted".equals(row.optString("status")))effect(()->{try{postNotification(context,id,row,row.getString("occurrenceId"));}catch(JSONException e){throw new IllegalStateException(e);}});}
    }else if(type.equals("reminder_cancel"))cancel(context,id);
    else if(type.equals("reminder_complete")||type.equals("reminder_snooze")){JSONObject result=decide(context,id,target.getString("occurrenceId"),type.equals("reminder_complete")?"done":"snooze");if(result.optString("status").equals("stale"))throw new IllegalArgumentException("Reminder occurrence changed");}
    JSONObject result=operationResult(context,type,id);
