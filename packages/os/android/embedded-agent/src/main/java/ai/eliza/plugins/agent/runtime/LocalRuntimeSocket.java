@@ -36,7 +36,7 @@ public final class LocalRuntimeSocket {
     JSONObject head = frame(input, id);
     if (!"response".equals(head.getString("stream"))) throw new IOException("Agent stream did not begin");
     JSONObject response = new JSONObject().put("status", head.getInt("status"));
-    boolean sse = head.getJSONObject("headers").optString("content-type").startsWith("text/event-stream");
+    boolean sse = isEventStream(head.getJSONObject("headers"));
     ByteArrayOutputStream buffered = new ByteArrayOutputStream();
     StringBuilder event = new StringBuilder();
     while (true) {
@@ -73,6 +73,19 @@ public final class LocalRuntimeSocket {
         if (buffered.size() + event.length() > bodyLimit) throw new IOException("Agent event is too large");
       }
     }
+  }
+
+  private static boolean isEventStream(JSONObject headers) {
+    boolean eventStream = false;
+    for (var keys = headers.keys(); keys.hasNext();) {
+      String key = keys.next();
+      if (!key.equalsIgnoreCase("content-type")) continue;
+      String value = headers.optString(key);
+      int parameters = value.indexOf(';');
+      String essence = (parameters < 0 ? value : value.substring(0, parameters)).trim();
+      eventStream = essence.equalsIgnoreCase("text/event-stream");
+    }
+    return eventStream;
   }
 
   private static String send(LocalSocket socket, Path path, String token, String method, String route, String body, int timeout, String mode) throws Exception {

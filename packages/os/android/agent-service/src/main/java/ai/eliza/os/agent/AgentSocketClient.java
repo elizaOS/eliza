@@ -200,7 +200,7 @@ public final class AgentSocketClient {
           frame = switch (line.getString("stream")) {
             case "response" -> {
               Head head = new Head(line.getInt("status"), headers(line.optJSONObject("headers")));
-              if (head.headers().getOrDefault("content-type", "").startsWith("text/event-stream")) sse = new Sse();
+              if (isEventStream(head.headers().get("content-type"))) sse = new Sse();
               yield head;
             }
             case "chunk" -> {
@@ -222,6 +222,13 @@ public final class AgentSocketClient {
     byte[] body = encoded instanceof String base64 ? Base64.getDecoder().decode(base64)
       : result.optString("body", "").getBytes(StandardCharsets.UTF_8);
     return new Result(result.getInt("status"), headers(result.optJSONObject("headers")), body);
+  }
+
+  static boolean isEventStream(String contentType) {
+    if (contentType == null) return false;
+    int parameters = contentType.indexOf(';');
+    String essence = (parameters < 0 ? contentType : contentType.substring(0, parameters)).trim();
+    return essence.equalsIgnoreCase("text/event-stream");
   }
 
   private static Map<String, String> headers(JSONObject headers) throws JSONException {
