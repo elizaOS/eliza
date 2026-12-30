@@ -733,10 +733,22 @@ public final class CloudDeviceAccount {
   return true;
  }
 
+ /** The token an acknowledged credential replaces, or null when it replaces none. An explicit JSON null is no token, not a token named "null" (Android org.json would read it as that word, sending promotion down the replace-match branch to fail and owe a revocation); a blank or non-string value names no token either. */
+ static String replaces(JSONObject acknowledged) {
+  Object value = acknowledged.opt("replaces");
+  if (!(value instanceof String)) return null;
+  // trim() strips only chars <= U+0020, so a token padded with a non-breaking
+  // or other Unicode space, BOM (U+FEFF), zero-width space (U+200B), ZWNJ (U+200C), word joiner (U+2060) or soft hyphen (U+00AD)
+  // would be looked up padded; strip those too, and a
+  // value of only such spaces names no token.
+  String token = ((String) value).replaceAll("^[\\s\\p{Z}\\uFEFF\\u200B\\u200C\\u2060\\u00AD]+|[\\s\\p{Z}\\uFEFF\\u200B\\u200C\\u2060\\u00AD]+$", "");
+  return token.isEmpty() ? null : token;
+ }
+
  private boolean promote(JSONObject acknowledged) throws Exception {
   String stored = slots.read(CREDENTIAL);
   JSONObject current = stored == null ? null : new JSONObject(stored);
-  String replaces = acknowledged.optString("replaces", null);
+  String replaces = replaces(acknowledged);
   acknowledged.remove("replaces");
   if (replaces == null) {
    if (current != null && !holdsToken(current, acknowledged)) oweRevocation(duty(current));
