@@ -85,7 +85,9 @@ module node {
     if (errors.length > 0) {
       return refuse(errors.map((diagnostic) => {
         const at = diagnostic.file !== undefined && diagnostic.start !== undefined && diagnostic.file.fileName === file ? diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start) : undefined
-        return `TS${diagnostic.code}${at === undefined ? "" : ` line ${at.line + 1}`}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, " ").slice(0, 500)}`
+        const message = ts.flattenDiagnosticMessageText(diagnostic.messageText, " ").slice(0, 500)
+        const bounded = /[\ud800-\udbff]$/.test(message) ? message.slice(0, -1) : message
+        return `TS${diagnostic.code}${at === undefined ? "" : ` line ${at.line + 1}`}: ${bounded}`
       }))
     }
     const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext }, fileName: "workflow.ts" }).outputText

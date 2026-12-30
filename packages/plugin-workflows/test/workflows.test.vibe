@@ -12,6 +12,7 @@ import {
 } from "@elizaos/plugin-workflow-client"
 import { importWorkflowSource, publishWorkflowSource, SourceRefused } from "../src/worker/source.vibe"
 import { WORKFLOW_MODEL_DRAFT_STATIC_PREFIX } from "../src/worker/protocol.vibe"
+import { checkGeneratedSource } from "../src/worker/compiler.vibe"
 import { verifyWorkerArtifact, workerArtifactClosure, workerProvenance, WorkerArtifactRefused } from "@elizaos/plugin-workflow-worker"
 import { createWorkflowDispatchService, generatedDraftPrompt, generatedWorkflows, hostedDigests, openWorkflows, registerWorkflowDispatchService, unregisterWorkflowDispatchService, workflowPlugin, WORKFLOW_DEVICE_SERVICE, WORKFLOW_DISPATCH_SERVICE_TYPE, WORKFLOW_NATIVE_DIGEST_SERVICE, type WorkflowDevicePort, type WorkflowDraftOptions, type WorkflowHost, type WorkflowNativeDigests, type WorkflowNotice, type WorkflowSql } from "../src/index.vibe"
 import { inProcessWorkerPort, type WorkflowWorkerPort } from "../src/service/host.vibe"
@@ -2302,4 +2303,15 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     deictic: [false, [], true],
     unfiltered: [true, ["Taco Night Prep"]],
   }))
+})
+
+it.live("Generated workflow compiler diagnostic never splits a surrogate pair at its bound", effect () => {
+  const name = `${"a".repeat(481)}\u{10400}tail`
+  const source = `import type { WorkflowContext } from "eliza-workflow"\nexport default async function (ctx: WorkflowContext) { return ${name} }\n`
+  const checked = try checkGeneratedSource(source)
+  try check(() => {
+    assert.isFalse(checked.ok)
+    assert.isTrue(checked.diagnostics[0]?.isWellFormed())
+    assert.include(checked.diagnostics[0] ?? "", "a".repeat(481))
+  })
 })
