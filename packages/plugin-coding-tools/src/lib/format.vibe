@@ -282,7 +282,7 @@ export function summarizeFileOperation(params: Record<string, unknown>): string 
 export function summarizeShellCommand(redactedCommand: unknown): string | undefined {
   if (typeof redactedCommand !== "string" || redactedCommand.trim().length === 0) return undefined
   const compact = preserveSummaryText(redactedCommand)
-  const clipped = compact.length > 80 ? `${compact.slice(0, 77)}...` : compact
+  const clipped = compact.length > 80 ? `${truncateWellFormed(compact, 77)}...` : compact
   return `ran \`${clipped}\``
 }
 

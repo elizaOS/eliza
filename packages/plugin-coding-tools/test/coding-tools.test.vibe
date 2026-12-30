@@ -44,6 +44,7 @@ import {
   shellHistoryProvider,
   shellVerificationReceipt,
   splitShellArgs,
+  summarizeShellCommand,
   truncateHead,
   truncateTail,
   type CommandHistoryEntry,
@@ -2781,4 +2782,10 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
     assert.notMatch(bareStar.stdout, /other\.txt/)
   })
   try tryPromise(() => removeDir(root))
+})
+
+it.effect('summarizeShellCommand never splits a surrogate pair at the summary bound (spec/codingTools/shellSession.md, "Story: Gate destructive shell commands, manage background jobs, and page spilled output artifacts")', effect () => {
+  const summary = summarizeShellCommand(`${"a".repeat(76)}\u{1F600}tail`)
+  assert.strictEqual(summary, `ran \`${"a".repeat(76)}...\``)
+  assert.isTrue(summary!.isWellFormed())
 })
