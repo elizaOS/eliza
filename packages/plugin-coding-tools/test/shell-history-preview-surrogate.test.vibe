@@ -1,0 +1,14 @@
+// spec/codingTools/shellSession.md, "SHELL runs commands and manages background jobs and history for an admin"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { ShellService } from "../src/services/services.vibe"
+
+it("shell history never records a preview ending in a lone surrogate (spec/codingTools/shellSession.md, \"SHELL runs commands and manages background jobs and history for an admin\")", () => {
+  const runtime = { redactSecrets: (text: string) => text } as IAgentRuntime
+  const service = new ShellService(runtime)
+  service.recordHistory("room-1", {
+    command: "printf x", cwd: "/tmp", exitCode: 0, timestamp: 1,
+    stdoutPreview: `${"a".repeat(199)}\uD83D`,
+  })
+  assert.strictEqual(service.getHistory("room-1")[0]?.stdoutPreview, "a".repeat(199))
+})

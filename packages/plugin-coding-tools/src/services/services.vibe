@@ -1457,7 +1457,7 @@ export class ShellService extends Service {
       ...entry,
       command: redactShellText(this.runtime, entry.command),
       cwd: redactShellText(this.runtime, entry.cwd),
-      stdoutPreview: truncateWellFormed(redactShellText(this.runtime, entry.stdoutPreview), 400),
+      stdoutPreview: truncateWellFormed(redactShellText(this.runtime, entry.stdoutPreview), 400).replace(/^[\udc00-\udfff]|[\ud800-\udbff]$/g, ""),
     })
     if (list.length > 50) list.splice(0, list.length - 50)
     history.set(conversationId, list)
