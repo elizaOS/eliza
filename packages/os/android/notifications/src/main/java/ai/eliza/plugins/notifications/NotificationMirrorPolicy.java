@@ -118,15 +118,24 @@ public final class NotificationMirrorPolicy {
     // regional-indicator pair at the bound: drop the whole trailing cluster.
     int end = Character.isHighSurrogate(text.charAt(max - 1)) ? max - 1 : max;
     while (end > 0) {
-      if (text.charAt(end - 1) == '\u200D') {
+      if (Character.isHighSurrogate(text.charAt(end - 1))) {
         end--;
         continue;
       }
+      if (text.charAt(end - 1) == '\u200D') {
+        // Cut right after a ZWJ: drop the ZWJ and the cluster before it.
+        end--;
+        if (end > 0) end -= Character.charCount(text.codePointBefore(end));
+        continue;
+      }
       if (end < text.length()) {
-        int type = Character.getType(text.charAt(end));
-        if (type == Character.NON_SPACING_MARK || type == Character.COMBINING_SPACING_MARK
-            || type == Character.ENCLOSING_MARK) {
-          end--;
+        int next = text.codePointAt(end);
+        int type = Character.getType(next);
+        if (next == 0x200D || type == Character.NON_SPACING_MARK
+            || type == Character.COMBINING_SPACING_MARK || type == Character.ENCLOSING_MARK) {
+          // Cut inside a cluster: step back over the whole preceding code point,
+          // so an astral base is never split from its mark.
+          end -= Character.charCount(text.codePointBefore(end));
           continue;
         }
       }
