@@ -19,7 +19,7 @@ public class ReminderConfigurationTest {
  }
  @Test public void aConfigurationFieldOfOnlyUnicodeSpacesIsBlank(){
   assertEquals("Reminders",configuration("Reminders","Reminder","Ask assistant").channelName);
-  for(String blank:new String[]{"  ","\u00a0\u2003","\u3000"}){
+  for(String blank:new String[]{"  ","\u00a0\u2003","\u3000","\u0007","\u001b"}){
    assertThrows(IllegalArgumentException.class,()->configuration(blank,"Reminder",null));
    assertThrows(IllegalArgumentException.class,()->configuration("Reminders",blank,null));
    assertThrows(IllegalArgumentException.class,()->configuration("Reminders","Reminder",blank));
