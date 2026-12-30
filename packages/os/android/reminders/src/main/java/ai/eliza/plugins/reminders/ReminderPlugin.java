@@ -99,7 +99,7 @@ public abstract class ReminderPlugin extends Plugin {
  @PluginMethod public void scheduleReminder(PluginCall call) {
   String id = call.getString("id", ""), title = call.getString("title", ""), body = call.getString("body", "");
   Double at = number(call, "at");
-  if (!ReminderStore.validId(id) || title.trim().isEmpty() || title.length() > 200 || body.length() > 4000 || at == null || !Double.isFinite(at) || at > Long.MAX_VALUE) {
+  if (!ReminderStore.validId(id) || ReminderStore.blankTitle(title) || title.length() > 200 || body.length() > 4000 || at == null || !Double.isFinite(at) || at > Long.MAX_VALUE) {
    reminderResult(call, "failed", "Enter a valid reminder ID, title, and date"); return;
   }
   if (at <= System.currentTimeMillis()) { reminderResult(call, "past", "Choose a future reminder time"); return; }
