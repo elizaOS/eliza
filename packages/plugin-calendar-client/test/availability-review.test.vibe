@@ -1,0 +1,14 @@
+// spec/calendar/reviewedReads.md, "Availability publishes only a reviewed projection with matching fresh readback"
+import { assert, it } from "@effect/vitest"
+import { parseAvailabilitySources } from "../src/client/availability-review.vibe"
+
+it.effect('parseAvailabilitySources never splits a surrogate pair at the label bound (spec/calendar/reviewedReads.md, "Availability publishes only a reviewed projection with matching fresh readback")', effect () => {
+  const sources = try parseAvailabilitySources([{
+    id: "cal-1", sourceRevision: "a".repeat(64),
+    name: `${"a".repeat(199)}\u{1F600}tail`, account: `${"b".repeat(199)}\u{1F600}tail`,
+  }])
+  assert.strictEqual(sources[0].name, "a".repeat(199))
+  assert.strictEqual(sources[0].account, "b".repeat(199))
+  assert.isTrue(sources[0].name.isWellFormed())
+  assert.isTrue(sources[0].account.isWellFormed())
+})
