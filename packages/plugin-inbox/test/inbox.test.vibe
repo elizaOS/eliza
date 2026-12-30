@@ -44,6 +44,7 @@ import {
   type InboundMessage,
 } from "../src/index.vibe"
 import { Schemas as ManagedReadSchemas } from "../gen/inbox__managedRead.effect.vibe"
+import { parseInboundMessages } from "../src/agent/routes.vibe"
 
 class TestCloudLinkService extends Service implements CloudLinkService {
   static override serviceType = "cloud"
@@ -1399,4 +1400,10 @@ it.effect(`Enforce RFC 8058 unsubscribe method selection, explicit owner authori
     { method: "GET", url: "/unsub" },
     { method: "GET", url: "/default-dns" },
   ])
+})
+
+it.effect('A triage snippet never splits a surrogate pair (spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply")', effect () => {
+  const messages = parseInboundMessages([{ source: "email", text: `${"a".repeat(179)}\u{1F600}tail` }])
+  assert.strictEqual(messages?.[0]?.snippet, "a".repeat(179))
+  assert.isTrue(messages?.[0]?.snippet.isWellFormed())
 })
