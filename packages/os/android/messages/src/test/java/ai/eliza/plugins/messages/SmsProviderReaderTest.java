@@ -315,4 +315,26 @@ public final class SmsProviderReaderTest {
   @Override public int delete(Uri uri, String selection, String[] args) { return 0; }
   @Override public int update(Uri uri, ContentValues values, String selection, String[] args) { return 0; }
  }
+
+ @Test public void aContactNameOfOnlyUnicodeSpacesFallsBackToTheNumber() {
+  var app = RuntimeEnvironment.getApplication();
+  shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS);
+  ProviderInfo info = new ProviderInfo();
+  info.authority = android.provider.ContactsContract.AUTHORITY;
+  Robolectric.buildContentProvider(BlankNameContacts.class).create(info);
+  require(MmsStore.contactName(app, "+15555550100") == null, "unicode-blank contact name is no name");
+  require(MmsStore.contactName(app, "\u2003") == null, "unicode-blank number is not looked up");
+ }
+ public static final class BlankNameContacts extends ContentProvider {
+  @Override public boolean onCreate() { return true; }
+  @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
+   MatrixCursor cursor = new MatrixCursor(projection);
+   cursor.addRow(new Object[] { "\u2003\u2003" });
+   return cursor;
+  }
+  @Override public String getType(Uri uri) { return null; }
+  @Override public Uri insert(Uri uri, ContentValues values) { return null; }
+  @Override public int delete(Uri uri, String selection, String[] args) { return 0; }
+  @Override public int update(Uri uri, ContentValues values, String selection, String[] args) { return 0; }
+ }
 }

@@ -345,11 +345,11 @@ public final class MmsStore {
   * number is shown. One lookup in this profile only; nothing is read from a work profile.
   */
  static String contactName(Context context, String number) {
-  if (number == null || number.trim().isEmpty() || context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return null;
+  if (number == null || number.isBlank() || context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return null;
   Uri lookup = Uri.withAppendedPath(android.provider.ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number));
   try (Cursor c = context.getContentResolver().query(lookup, new String[] { android.provider.ContactsContract.PhoneLookup.DISPLAY_NAME }, null, null, null)) {
    String name = c != null && c.moveToFirst() ? c.getString(0) : null;
-   return name == null || name.trim().isEmpty() ? null : SmsRecords.clip(name, TelephonyPlugin.MAX_TEXT);
+   return name == null || name.isBlank() ? null : SmsRecords.clip(name, TelephonyPlugin.MAX_TEXT);
   } catch (RuntimeException unreadable) { return null; }
  }
 
