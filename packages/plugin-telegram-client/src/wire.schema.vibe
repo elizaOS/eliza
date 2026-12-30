@@ -227,7 +227,7 @@ export const ChatWire = Schema.Struct({
   photoVersion: Schema.optionalKey(PhotoVersionWire),
   unread: Count, mentions: Count, pinned: Schema.Boolean, archived: Schema.Boolean, muteUntil: Count, canPost: Schema.Boolean,
   readInboxMaxId: Count, lastMessage: Schema.optionalKey(MessageWire),
-})
+}).check(Schema.makeFilter((chat) => chat.kind !== "GroupChat" || chat.username === undefined))
 
 export const FolderWire = Schema.Struct({ id: Id, title: Text })
 
