@@ -16,5 +16,6 @@ public class NotificationMirrorPolicyTest {
     assertEquals("a", NotificationMirrorPolicy.bounded("a\uD83D\uDC69\u200D\uD83D\uDCBB", 3));
     assertEquals("a", NotificationMirrorPolicy.bounded("a\uD83D\uDE00\u0301x", 3));
     assertEquals("a", NotificationMirrorPolicy.bounded("a\uD83D\uDE00\uDB40\uDD00x", 3));
+    assertEquals("a", NotificationMirrorPolicy.bounded("a\uD83D\uDC4B\uD83C\uDFFDx", 3));
   }
 }
