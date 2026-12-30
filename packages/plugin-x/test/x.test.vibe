@@ -46,6 +46,7 @@ import {
   resolveCloudApiKeyForXEndpoint,
   resolveTwitterAccountConfig,
   resolveTwitterDmPolicy,
+  sanitizeTopic,
   sealXCredential,
   sendTextAsTweetThread,
   shouldEnableX,
@@ -1134,4 +1135,10 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
       },
     )
   })
+})
+
+it.effect("sanitizeTopic never splits a surrogate pair at the topic bound", effect () => {
+  const topic = sanitizeTopic(`${"a".repeat(63)}\u{1F600}tail`)
+  assert.strictEqual(topic, "a".repeat(63))
+  assert.isTrue(topic.isWellFormed())
 })

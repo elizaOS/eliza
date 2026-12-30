@@ -8,6 +8,7 @@ import {
   isInAllowlist,
   isPrivateIpAddress,
   logger,
+  truncateWellFormed,
   type IAgentRuntime,
 } from "@elizaos/core"
 import { xMayDelegateCloudKey } from "../gen/x__auth.effect.vibe"
@@ -426,7 +427,7 @@ export function sanitizeTopic(topic: string): string {
     .replace(/[\r\n\t]+/gu, " ")
     .replace(/["`\\]/gu, "")
     .trim()
-  return cleaned.slice(0, 64)
+  return truncateWellFormed(cleaned, 64)
 }
 
 module node {
