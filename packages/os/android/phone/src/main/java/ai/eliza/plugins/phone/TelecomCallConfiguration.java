@@ -30,7 +30,7 @@ public final class TelecomCallConfiguration {
   // unicode spaces (NBSP, em space, narrow NBSP) would pass as a real name.
   for (int i = 0; i < value.length(); i++) {
    char c = value.charAt(i);
-   if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)) return false;
+   if (c > ' ' && !Character.isWhitespace(c) && !Character.isSpaceChar(c)) return false;
   }
   return true;
  }
