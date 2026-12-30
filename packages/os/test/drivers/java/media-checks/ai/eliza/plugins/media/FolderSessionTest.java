@@ -169,6 +169,7 @@ public final class FolderSessionTest {
 
     check(FolderSession.childName("  Reports  ").equals("Reports"), "trimmed");
     check(FolderSession.childName("\u202FReports\u00A0").equals("Reports"), "unicode-padded name trimmed");
+    check(FolderSession.childName("\u0001Reports\u0001").equals("Reports"), "control-padded name trimmed");
     rejects(() -> FolderSession.childName("\u00A0\u2009"), "unicode-space-only name");
     rejects(() -> FolderSession.childName("\u00A0.\u2009"), "unicode-padded dot name");
     for (String bad :
