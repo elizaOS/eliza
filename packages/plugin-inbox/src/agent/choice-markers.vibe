@@ -1,9 +1,10 @@
 // spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { truncateWellFormed } from "@elizaos/core"
 import { replaceAsciiControlChars } from "@elizaos/plugin-inbox-client"
 import type { TriageEntry } from "../inbox/types.vibe"
 
 function choiceLabelText(value: string): string {
-  return replaceAsciiControlChars(value).replace(/[\r\n=[\]]+/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 60)
+  return truncateWellFormed(replaceAsciiControlChars(value).replace(/[\r\n=[\]]+/gu, " ").replace(/\s+/gu, " ").trim(), 60)
 }
 
 function safeChoiceId(value: string): string {

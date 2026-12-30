@@ -10,6 +10,7 @@ import {
   InboxRepository,
   InboxService,
   InboxUnsubscribeService,
+  appendInboxTriageChoiceMarkers,
   brokerTransport,
   buildDeepLink,
   buildInboxSummary,
@@ -1157,6 +1158,9 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.equal(drafted?.data?.requiresConfirmation, true)
   assert.equal(sentCount, 0)
   assert.include(drafted?.text ?? "", `[CHOICE:inbox-draft-${entryId}`)
+  const astralMarkers = appendInboxTriageChoiceMarkers("triage", [{ id: "astral-entry", senderName: `${"a".repeat(59)}\u{1F600}tail`, channelName: "chan" } as never])
+  assert.include(astralMarkers, `Reply to ${"a".repeat(59)}\n`)
+  assert.isTrue(astralMarkers.isWellFormed())
 
   const unconfirmedApprove = try promise(() => Promise.resolve(inboxAction.handler(runtime, msg, {} as State, { parameters: { action: "approve", entryId } })))
   assert.isTrue(unconfirmedApprove?.success)
