@@ -144,6 +144,13 @@ public abstract class TelephonyPlugin extends Plugin {
   call.reject(unavailableMessage(), "unavailable");
   return true;
  }
+ static String trimText(String value) {
+  int start = 0, end = value.length();
+  while (start < end && isSpace(value.charAt(start))) start++;
+  while (end > start && isSpace(value.charAt(end - 1))) end--;
+  return value.substring(start, end);
+ }
+ private static boolean isSpace(char c) { return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c); }
  protected static String clip(CharSequence value) {
   String text = value == null ? "" : value.toString();
   return text.length() > MAX_TEXT ? text.substring(0, MAX_TEXT) : text;
@@ -417,7 +424,7 @@ public abstract class TelephonyPlugin extends Plugin {
      row.put("id", id);
      row.put("number", rowNumber);
      String name = cursor.isNull(2) ? null : cursor.getString(2);
-     row.put("cachedName", name == null || name.trim().isEmpty() ? JSONObject.NULL : clip(name.trim()));
+     row.put("cachedName", name == null || trimText(name).isEmpty() ? JSONObject.NULL : clip(trimText(name)));
      row.put("date", date);
      row.put("durationSeconds", CallLogRows.duration(cursor.getLong(4)));
      row.put("type", CallLogRows.type(cursor.getInt(5)));
@@ -506,7 +513,7 @@ public abstract class TelephonyPlugin extends Plugin {
   if (call.getData().has("subscriptionId")) { call.reject("Choose the SIM in your messaging app", "invalid"); return; }
   JSArray recipients = call.getArray("recipients");
   String body = call.getString("body", "");
-  if (recipients == null || recipients.length() < 1 || recipients.length() > MAX_RECIPIENTS || body == null || body.trim().isEmpty() || body.length() > MAX_BODY) { call.reject("Invalid message", "invalid"); return; }
+  if (recipients == null || recipients.length() < 1 || recipients.length() > MAX_RECIPIENTS || body == null || trimText(body).isEmpty() || body.length() > MAX_BODY) { call.reject("Invalid message", "invalid"); return; }
   StringBuilder to = new StringBuilder();
   for (int index = 0; index < recipients.length(); index++) {
    String number = recipients.optString(index, "");

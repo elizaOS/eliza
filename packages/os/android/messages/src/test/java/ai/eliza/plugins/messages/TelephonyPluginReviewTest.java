@@ -153,6 +153,13 @@ public final class TelephonyPluginReviewTest {
     Field owners = TelephonyPlugin.class.getDeclaredField("pendingReviews"); owners.setAccessible(true);
     assertTrue("settlement releases the pending owner", ((java.util.Set<?>) owners.get(host)).isEmpty());
   }
+  @Test public void unicodeSpaceOnlyBodyAndCachedNameAreBlank() {
+    assertTrue(TelephonyPlugin.trimText("\u00A0\u2009").isEmpty());
+    assertTrue(TelephonyPlugin.trimText("\u0001\u0001").isEmpty());
+    assertEquals("Ada", TelephonyPlugin.trimText("\u202FAda\u00A0"));
+    assertEquals("Ada", TelephonyPlugin.trimText("  Ada  "));
+  }
+
   @Test public void smsEligibilityMatchesTypedMmsReceiverAndEnabledHostComponents() throws Exception {
     Host host = host("role-eligibility");
     PackageManager manager = host.getContext().getPackageManager();
