@@ -197,6 +197,18 @@ public final class VoicemailStoreTest {
   require(unnamed.length() == 2 && unnamed.getJSONObject(0).isNull("cachedName"), "bounded; no call-log read without access");
  }
 
+ @Test public void unicodeSpaceOnlyTranscriptAndCachedNameAreBlank() throws Exception {
+  source("1", 0);
+  voicemail(2, 2000, "transcription", "\u00A0\u2009");
+  voicemail(1, 1000, "transcription", "Call me");
+  add("calls", row("voicemail_uri", "content://com.android.voicemail/voicemail/2", "name", "\u202FAda\u00A0"));
+  add("calls", row("voicemail_uri", "content://com.android.voicemail/voicemail/1", "name", "\u00A0\u2009"));
+  JSONArray rows = VoicemailStore.list(context, 50, PHONE, "1", true, new CancellationSignal()).getJSONArray("voicemails");
+  require(rows.getJSONObject(0).isNull("carrierTranscript"), "unicode-space-only transcript is null");
+  require(rows.getJSONObject(0).getString("cachedName").equals("Ada"), "unicode-padded cached name is trimmed");
+  require(rows.getJSONObject(1).isNull("cachedName"), "unicode-space-only cached name is null");
+ }
+
  @Test public void anUnusableRowFailsTheReadInsteadOfBeingSkipped() {
   source("1", 0);
   voicemail(1, 1000);

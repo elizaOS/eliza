@@ -151,7 +151,7 @@ public final class VoicemailStore {
     row.put("durationSeconds", CallLogRows.duration(cursor.getLong(3)));
     row.put("isNew", cursor.isNull(4) || cursor.getInt(4) == 0);
     row.put("hasAudio", !cursor.isNull(5) && cursor.getInt(5) != 0);
-    row.put("carrierTranscript", transcript == null || transcript.trim().isEmpty() || transcript.length() > MAX_TRANSCRIPT ? JSONObject.NULL : transcript);
+    row.put("carrierTranscript", transcript == null || trim(transcript).isEmpty() || transcript.length() > MAX_TRANSCRIPT ? JSONObject.NULL : transcript);
     if (withWitness) {
      DeletionIdentity identity = deletionIdentity(cursor);
      if (identity != null) row.put("deletionWitness", identity.witness());
@@ -171,7 +171,7 @@ public final class VoicemailStore {
    int read = 0;
    while (read++ < MAX_NAME_ROWS && cursor.moveToNext()) {
     if (cursor.isNull(0) || cursor.isNull(1)) continue;
-    String name = cursor.getString(1).trim(); Uri voicemail = Uri.parse(cursor.getString(0));
+    String name = trim(cursor.getString(1)); Uri voicemail = Uri.parse(cursor.getString(0));
     if (name.isEmpty() || name.length() > MAX_NAME || !VoicemailContract.AUTHORITY.equals(voicemail.getAuthority())) continue;
     long id = row(voicemail.getLastPathSegment());
     if (id > 0) names.put(id, name);
@@ -179,6 +179,14 @@ public final class VoicemailStore {
   }
   return names;
  }
+
+ static String trim(String value) {
+  int start = 0, end = value.length();
+  while (start < end && isSpace(value.charAt(start))) start++;
+  while (end > start && isSpace(value.charAt(end - 1))) end--;
+  return value.substring(start, end);
+ }
+ private static boolean isSpace(char c) { return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c); }
 
  private static Uri uri(long id) { return ContentUris.withAppendedId(VoicemailContract.Voicemails.CONTENT_URI, id); }
 
