@@ -1,0 +1,14 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets"
+import { assert, it } from "@effect/vitest"
+import { compactContextWindow } from "../src/optimization.vibe"
+
+it('compactContextWindow never splits a surrogate pair in the bounded task goal (spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets")', () => {
+  const compacted = compactContextWindow({
+    turns: ["A".repeat(5_000), "B".repeat(500)],
+    windowTokens: 1_000,
+    retainTailTurns: 1,
+    taskGoal: `${"a".repeat(159)}\u{1F600}tail`,
+  })
+  assert.isTrue(compacted.text.startsWith(`[Compacted 1 prior turns for goal: ${"a".repeat(159)}]\n`))
+  assert.isTrue(compacted.text.isWellFormed())
+})
