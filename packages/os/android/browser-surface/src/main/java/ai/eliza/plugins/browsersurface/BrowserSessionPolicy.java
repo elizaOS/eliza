@@ -73,7 +73,7 @@ public final class BrowserSessionPolicy {
   }
 
   private static boolean isSpace(char c) {
-    return Character.isWhitespace(c) || Character.isSpaceChar(c);
+    return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c);
   }
 
   private static String origin(String value) {
