@@ -10,7 +10,7 @@ import { configurePlannerProfile } from "../src/index.vibe"
 import {
   classifyPreTurn, domainForActionName, evaluateScoreAnswer, executeToolSearchWithDecision, isScoreRelevant, selectPlannerModel, shouldSuppressPhoneReadNudge,
 } from "../src/conversation/decision-router.vibe"
-import { executeToolSearch } from "../src/conversation/planner-profile.vibe"
+import { collectToolSearchCandidates, executeToolSearch } from "../src/conversation/planner-profile.vibe"
 import { deviceJourney } from "./support/device-agent.vibe"
 import { deviceClient, openConversation as openDeviceConversation } from "./support/device.ts"
 import { deviceOwner } from "../src/device-actions/device-owner.auth.vibe"
@@ -889,4 +889,13 @@ it.effect("does not apply domainBoost to unscored zero-lexical actions outside t
   }))
   assert.isDefined(tightDecision)
   assert.deepStrictEqual(tightDecision!.shortlistedActions.map((item) => item.name), ["NOTES_READ_UPDATES"])
+})
+
+it.effect("collectToolSearchCandidates summary never splits a surrogate pair at the summary bound", effect () => {
+  const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Alpha", bio: [] } }))
+  const message = makeMessage(runtime, "spreadsheet")
+  const action = makeAction("SHEET_TOOL", `${"a".repeat(219)}\u{1F600}tail spreadsheet`)
+  const candidates = collectToolSearchCandidates(runtime, message, [action], "spreadsheet", "actions", ["OWNER"], false)
+  assert.strictEqual(candidates[0]?.summary, "a".repeat(219))
+  assert.isTrue(candidates[0]?.summary.isWellFormed())
 })
