@@ -75,6 +75,13 @@ public final class AgentDirectories {
   }
 
   private static boolean field(String value) {
-    return value != null && !value.trim().isEmpty() && value.indexOf('\n') < 0;
+    if (value == null || value.indexOf('\n') >= 0) return false;
+    // String.trim() only removes ASCII controls/spaces, so an id of only
+    // unicode spaces (NBSP, em space, narrow NBSP) would pass as a real id.
+    for (int i = 0; i < value.length(); i++) {
+      char c = value.charAt(i);
+      if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)) return true;
+    }
+    return false;
   }
 }
