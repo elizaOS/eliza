@@ -299,6 +299,14 @@ export function normalizeCaptionText(text: string): string {
         .replace(/<\/?[A-Za-z][^>]*>/g, "")
         .replace(/<\d{2}:\d{2}:\d{2}\.\d{3}>/g, "")
         .replace(/\{\\[^}]*\}/g, "")
+        .replace(/&#(?:[xX][0-9a-fA-F]+|\d+);/g, (reference) => {
+          const codePoint = reference[2] === "x" || reference[2] === "X"
+            ? Number.parseInt(reference.slice(3, -1), 16)
+            : Number.parseInt(reference.slice(2, -1), 10)
+          return codePoint > 0 && codePoint <= 0x10ffff && !(codePoint >= 0xd800 && codePoint <= 0xdfff)
+            ? String.fromCodePoint(codePoint)
+            : reference
+        })
         .replace(/&nbsp;/g, " ")
         .replace(/&lt;/g, "<")
         .replace(/&gt;/g, ">")
