@@ -1,6 +1,7 @@
 package ai.eliza.plugins.media;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 
 import org.junit.Test;
 
@@ -12,5 +13,6 @@ public final class OwnedMediaSelectionTest {
     assertEquals("image/png", OwnedMediaSelection.shareType(null, "IMAGE/PNG"));
     assertEquals("image/png", OwnedMediaSelection.shareType("IMAGE/PNG", "image/png"));
     assertEquals("*/*", OwnedMediaSelection.shareType("image/png", "video/mp4"));
+    assertNull(OwnedMediaSelection.shareType(null, null));
   }
 }
