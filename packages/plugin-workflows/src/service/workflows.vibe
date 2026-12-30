@@ -21,7 +21,7 @@ import { TYPED_STEPS_NODE, type ParentMessage, type WorkerDraftBatchAnswer, type
 import type { GeneratedEntry, GeneratedWait } from "../worker/engine.vibe"
 import { workflowStore, type WorkflowStoreUnavailable, type ApprovalRow, type DefinitionRow, type ReceiptRow, type RunEvent, type RunRow, type StoredDefinition, type StoredRunEvent } from "./store.vibe"
 import type { WorkflowDraftOptions, WorkflowHost, WorkflowWorkerConnection } from "./host.vibe"
-import type { TokenUsage } from "@elizaos/core"
+import { truncateWellFormed, type TokenUsage } from "@elizaos/core"
 import type { Sender } from "../../gen/_machine.ts"
 import { importSavedWorkflows } from "./import.vibe"
 
@@ -222,8 +222,8 @@ function presentation(step: PhoneStep, operation: WorkflowDeviceOperation, row: 
     : operation.type === "create_note" ? `A new note titled “${operation.title}”`
     : operation.type === "post_notification" ? `A notification titled “${operation.title}”`
     : "Spoken text on this phone"
-  const summary = operation.type === "create_note" || operation.type === "post_notification" ? operation.body.slice(0, 4000)
-    : operation.type === "speak_text" ? operation.text.slice(0, 4000) : `${row.spec.name}: ${stepLabel(step)}`
+  const summary = operation.type === "create_note" || operation.type === "post_notification" ? truncateWellFormed(operation.body, 4000)
+    : operation.type === "speak_text" ? truncateWellFormed(operation.text, 4000) : `${row.spec.name}: ${stepLabel(step)}`
   return { title: `${row.spec.name.slice(0, 200)}: ${stepLabel(step)}`, summary: summary.trim() === "" ? stepLabel(step) : summary, operation: stepLabel(step), target, account: "This phone" }
 }
 

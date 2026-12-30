@@ -2303,3 +2303,22 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     unfiltered: [true, ["Taco Night Prep"]],
   }))
 })
+
+it.live("Approval summary never splits a surrogate pair at its bound", effect () => {
+  const phone: Phone = { performed: [], notes: [] }
+  const rig = try harness({ phone })
+  const body = `${"a".repeat(3999)}\u{1F600}tail`
+  const spec = manual("Long note", [
+    { id: "text", kind: "Read", operation: "supplied_text", text: body },
+    { id: "save", kind: "Write", operation: "save_note", source: "text", title: "Long" },
+  ], { device })
+  const { receipt } = try saved(rig, spec)
+  const run = try rig.client.run(receipt.workflowId, receipt.versionId, () => succeed(undefined))
+  const waiting = try settled(rig.client, run, (found) => found.status === "waiting-approval")
+  const approval = (try rig.client.approvals(waiting))?.approvals[0]
+  if (approval === undefined) return try die(new Error("No approval was requested"))
+  try check(() => {
+    assert.isTrue(approval.summary.isWellFormed())
+    assert.strictEqual(approval.summary, "a".repeat(3999))
+  })
+})
