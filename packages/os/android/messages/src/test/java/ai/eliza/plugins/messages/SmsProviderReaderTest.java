@@ -302,6 +302,8 @@ public final class SmsProviderReaderTest {
   add("part:9", row("_id", 50L, "ct", "Text/Plain; Charset=UTF-8", "text", "cased text"));
   add("part:9", row("_id", 51L, "ct", "Application/SMIL"));
   add("part:9", row("_id", 52L, "ct", "IMAGE/JPEG"));
+  add("part:9", row("_id", 53L, "ct", "  "));
+  add("part:9", row("_id", 54L, "ct", "; charset=utf-8"));
   add("addr:9", row("address", "+15555550101", "type", 137));
   JSObject page = SmsProviderReader.messages(RuntimeEnvironment.getApplication(), 6, 50, 0, null, new CancellationSignal());
   JSONArray rows = page.getJSONArray("messages");
