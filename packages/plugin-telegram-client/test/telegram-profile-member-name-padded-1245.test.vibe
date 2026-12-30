@@ -1,0 +1,13 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { ProfileMemberWire } from "../src/wire.schema.vibe"
+
+it("no Telegram profile member is listed carrying a name with surrounding whitespace", () => {
+  const decode = Schema.decodeUnknownOption(ProfileMemberWire)
+  const member = { id: "user:42", name: "Ada Lovelace", role: "member" }
+  assert.isTrue(Option.isNone(decode({ ...member, name: " Ada Lovelace" })))
+  assert.isTrue(Option.isNone(decode({ ...member, name: "Ada Lovelace " })))
+  assert.isTrue(Option.isNone(decode({ ...member, name: "" })))
+  assert.isTrue(Option.isSome(decode({ ...member, username: "ada_lovelace" })))
+  assert.isTrue(Option.isSome(decode(member)))
+})
