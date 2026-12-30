@@ -16,7 +16,7 @@ public final class CalendarConfigurationInstrumentedTest {
   for(String journal:new String[]{"", "../other", "bad/name"}){
    try{configuration(journal,"example://calendar-creation/");fail("Invalid journal admitted");}catch(IllegalArgumentException expected){}
   }
-  for(String name:new String[]{"\u00a0\u2003", "\u3000"}){
+  for(String name:new String[]{"\u00a0\u2003", "\u3000", "\u0007", "\ufeff", "\u200b"}){
    try{new CalendarConfiguration(name,"test-local","Test calendar","test","example://calendar-creation/",0xff0000ff);fail("Unicode-blank account name admitted");}catch(IllegalArgumentException expected){}
    try{new CalendarConfiguration("Test account","test-local",name,"test","example://calendar-creation/",0xff0000ff);fail("Unicode-blank display name admitted");}catch(IllegalArgumentException expected){}
   }
