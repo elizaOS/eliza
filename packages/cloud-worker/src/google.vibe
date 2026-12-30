@@ -703,6 +703,12 @@ effect function sentMailReceipt(url: URL, db: Client, account: string) {
 schema ReminderChoice { accountId: string; grantId: string; occurrenceId: string; version: string; minutes: 0 | 60 | 1440 }
 type ReminderRow = { grant_id: string; occurrence_id: string; provider_version: string; lead_minutes: number; fire_at: string; display_title: string }
 
+export function reminderDisplayTitle(title: string): string {
+  const bounded = title.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 160)
+  const last = bounded.charCodeAt(bounded.length - 1)
+  return (last >= 0xd800 && last <= 0xdbff ? bounded.slice(0, -1) : bounded) || "Appointment"
+}
+
 effect function chooseReminder(request: Request, env: GoogleEnv, db: Client, account: string) {
   const selected = try readAction(request, ReminderChoice)
   const { grantId, occurrenceId, version, minutes } = selected
@@ -723,7 +729,7 @@ effect function chooseReminder(request: Request, env: GoogleEnv, db: Client, acc
     SELECT account_id, id, $3, $4, $5, $6, $7, $8 FROM cloud_google_connections WHERE account_id = $1 AND id = $2 AND calendar
     ON CONFLICT (account_id, grant_id, occurrence_id) DO UPDATE
       SET provider_version = EXCLUDED.provider_version, lead_minutes = EXCLUDED.lead_minutes, fire_at = EXCLUDED.fire_at, series_id = EXCLUDED.series_id, display_title = EXCLUDED.display_title`,
-    [account, grantId, occurrenceId, version, minutes, fireAt, item.seriesId, item.title.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 160) || "Appointment"])
+    [account, grantId, occurrenceId, version, minutes, fireAt, item.seriesId, reminderDisplayTitle(item.title)])
   if (!saved.rowCount) throw new ConnectionUnavailable()
   return body(200, { status: "saved", accountId: account, grantId, occurrenceId, version, minutes, fireAt })
 }
