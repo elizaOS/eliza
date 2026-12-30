@@ -34,6 +34,11 @@ public final class NativeNotificationProjector {
     private static final String TAG = "eliza.native.notification:";
     private static final String GROUP = "elizaNativeNotificationGroup";
 
+    /** An explicit JSON null optional field is missing like an absent one, not the word "null". */
+    static String field(JSONObject item, String key, String fallback) {
+        return item.isNull(key) ? fallback : item.optString(key, fallback);
+    }
+
     public static synchronized boolean post(Context context, Class<? extends Activity> tapComponent, String owner, JSONObject notification) throws Exception {
         java.util.Objects.requireNonNull(tapComponent);
         if (!validOwner(owner)) throw new SecurityException("Invalid notification presentation owner");
@@ -68,9 +73,9 @@ public final class NativeNotificationProjector {
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(OWNER, owner).putExtra(TOKEN, token).putExtra("notificationId", id)
                 .putExtra("category", item.getString("category"));
-        String deepLink = item.optString("deepLink", "");
-        String group = item.optString("groupKey", "");
-        String view = NativeNotificationRoute.view(deepLink, item.getString("category"), group, item.optString("source", null));
+        String deepLink = field(item, "deepLink", "");
+        String group = field(item, "groupKey", "");
+        String view = NativeNotificationRoute.view(deepLink, item.getString("category"), group, field(item, "source", null));
         if (view != null) tap.putExtra("deepLink", deepLink);
         if ("chat".equals(view)) {
             for (String field : new String[]{"conversationId", "messageId"}) {
