@@ -9,6 +9,7 @@ public final class DataResetCopyTest {
     @Test
     public void aProductNameOfOnlyUnicodeSpacesIsNoName() {
         assertThrows(IllegalArgumentException.class, () -> DataResetCopy.forProduct("\u00A0\u2009"));
+        assertThrows(IllegalArgumentException.class, () -> DataResetCopy.forProduct("\u0001\u0001"));
         assertThrows(IllegalArgumentException.class, () -> DataResetCopy.forProduct("   "));
         assertThrows(IllegalArgumentException.class, () -> DataResetCopy.forProduct(null));
     }
