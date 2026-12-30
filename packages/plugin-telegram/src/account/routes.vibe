@@ -1,5 +1,6 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/notices.md, "The chat the owner opens on the device, or reads, has its notice withdrawn, and a report of the open chat holds for five minutes"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
+import { truncateWellFormed } from "@elizaos/core"
 import {
   BotCallbackDataWire, FilterWire, HttpsUrlWire, MediaBase64Wire, PeerKeyWire, PhotoVersionWire, ProfilePhotoUploadWire, SendMediaKindWire, SendMediaMimeWire, telegramAccountRoot, telegramUploadMaxBodyBytes,
 } from "@elizaos/plugin-telegram-client"
@@ -88,6 +89,10 @@ const invalid = (what: string) => new RouteRefused({ status: 400, code: "TELEGRA
 
 effect function bodyOf<A, I>(schema: Schema.Codec<A, I>, input: RouteInput, what: string): A!RouteRefused {
   return (Schema.decodeUnknownEffect(schema, strict)(input.body ?? {}) catch effect () => { throw invalid(what) })
+}
+
+export function boundedResolveName(name: string): string {
+  return truncateWellFormed(name, 64)
 }
 
 function queryText(input: RouteInput, key: string): string {
@@ -359,7 +364,7 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
       method: "GET", path: `${telegramAccountRoot}/resolve`,
       query: [{ key: "name", accepts: { kind: "any" } }],
       handler: (input) => answer(effect {
-        const name = queryText(input, "name").slice(0, 64)
+        const name = boundedResolveName(queryText(input, "name"))
         if (name === "") throw invalid("resolve")
         const found = try account.resolve(name)
         if (found === undefined) throw new RouteRefused({ status: 404, code: "TELEGRAM_NOT_FOUND", message: "No Telegram user has that name." })

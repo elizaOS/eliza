@@ -7,6 +7,7 @@ import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegra
 import { host as telegramHostSender } from "../src/senders.auth.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
+import { boundedResolveName } from "../src/account/routes.vibe"
 
 module host {
   import { createHash } from "node:crypto"
@@ -1002,4 +1003,10 @@ it.effect('Bot API webhook secret verification, monotonic offset deduplication, 
   assert.isTrue(try registry.step("cred-1", { type: "terminateTelegramPoller", claim: firstClaim! }, telegramHostSender))
   const secondClaim = try registry.claim("cred-1", { instanceId: "p-2", ownerId: "owner", accountId: "bot", mode: "TelegramStandalone" }, telegramHostSender)
   try Effect.try(() => assert.strictEqual(secondClaim?.generation, 2))
+})
+
+it.effect('A resolve name bound never splits a surrogate pair (spec/telegram/chats.md, "Story: Browse and search my Telegram chats")', effect () => {
+  const name = boundedResolveName(`${"a".repeat(63)}\u{1F600}tail`)
+  assert.strictEqual(name, "a".repeat(63))
+  assert.isTrue(name.isWellFormed())
 })
