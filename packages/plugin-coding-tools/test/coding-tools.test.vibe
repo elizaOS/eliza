@@ -32,6 +32,7 @@ import {
   detectTerminalSupported,
   editAction,
   extractCompactFailureDiagnostics,
+  formatCompactEditDiff,
   fileAction,
   htmlToReadableText,
   isBlockedPseudoPath,
@@ -1663,6 +1664,7 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
       const emptyRowHead = truncateHead("a\n", 2, 16_384)
       const longTail = truncateTail("a".repeat(200) + "\n", 10, 64)
       const longLastLine = truncateTail("ok\n" + "x".repeat(200) + "\n", 10, 64)
+      const crlfDiff = formatCompactEditDiff("a.txt", 1, "old one\r\nold two\r\n", "new one\r\nnew two\r\n", 16)
 
       try check(() => {
         assert.deepEqual(Object.keys(editItems?.properties ?? {}).sort(), ["new_string", "old_string", "replace_all"])
@@ -1845,6 +1847,7 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
         assert.deepEqual([longTail.shownLines, longTail.startLine, longTail.endLine], [1, 1, 1])
         assert.equal(longLastLine.text, "x".repeat(63) + "\n")
         assert.deepEqual([longLastLine.shownLines, longLastLine.startLine, longLastLine.endLine], [1, 2, 2])
+        assert.equal(crlfDiff, "@@ a.txt:1 @@\n-old one\n-old two\n+new one\n+new two")
         assert.equal(htmlToReadableText("<p>Hi &amp; bye</p>"), "Hi & bye")
         assert.equal(htmlToReadableText("<p>&constructor; &toString;</p>"), "&constructor; &toString;")
         assert.equal(webFetchAction.toolSchemaStrict, true)
