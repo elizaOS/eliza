@@ -150,7 +150,7 @@ public abstract class TelephonyPlugin extends Plugin {
   while (end > start && isSpace(value.charAt(end - 1))) end--;
   return value.substring(start, end);
  }
- private static boolean isSpace(char c) { return Character.isWhitespace(c) || Character.isSpaceChar(c); }
+ private static boolean isSpace(char c) { return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c); }
  protected static String clip(CharSequence value) {
   String text = value == null ? "" : value.toString();
   return text.length() > MAX_TEXT ? text.substring(0, MAX_TEXT) : text;
