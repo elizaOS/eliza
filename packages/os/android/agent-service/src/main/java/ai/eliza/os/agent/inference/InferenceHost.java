@@ -418,7 +418,7 @@ public final class InferenceHost {
 
   private String synthesize(String text, SpeechRequest speech) throws JSONException, Refusal {
     byte[] utf8 = wellFormed(text);
-    if (text.trim().isEmpty()) throw new Refusal("FAILED", "there is no text to speak");
+    if (blank(text)) throw new Refusal("FAILED", "there is no text to speak");
     synchronized (residentLock) {
       if (!engine.synthesisReady(speechBundle)) throw new Refusal("UNAVAILABLE", "on-device speech synthesis is not ready");
       ensureResidentLocked();
@@ -743,6 +743,14 @@ public final class InferenceHost {
     pii = 0L;
     piiDetectorFile = null;
     piiRouterFile = null;
+  }
+
+  static boolean blank(String text) {
+    for (int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)) return false;
+    }
+    return true;
   }
 
   private static byte[] wellFormed(String text) throws Refusal {

@@ -268,4 +268,11 @@ public final class InferenceHostTest {
       root.delete();
     }
   }
+
+  @Test public void speechTextOfOnlyUnicodeSpacesIsBlank() {
+    assertTrue(InferenceHost.blank("\u00a0\u2003\u202f"));
+    assertTrue(InferenceHost.blank("\u3000"));
+    assertTrue(InferenceHost.blank("  "));
+    assertFalse(InferenceHost.blank("hello"));
+  }
 }
