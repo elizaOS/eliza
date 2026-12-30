@@ -1,0 +1,13 @@
+// spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import { assert, it } from "@effect/vitest"
+import { logChatIn, logChatOut } from "../src/logger.vibe"
+
+it('chat previews never split a surrogate pair at their bounds (spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair")', () => {
+  const incoming = logChatIn({ agentName: "Eliza", agentId: "agent", roomId: "room", messageId: "message", text: `${"a".repeat(199)}\u{1F600}tail` })
+  const outgoing = logChatOut({ agentName: "Eliza", agentId: "agent", roomId: "room", action: "reply", text: `${"b".repeat(119)}\u{1F600}tail`, reasoning: `${"c".repeat(79)}\u{1F600}tail` })
+  assert.include(incoming, `"${"a".repeat(199)}..."`)
+  assert.include(outgoing, `"${"b".repeat(119)}..."`)
+  assert.include(outgoing, `reasoning="${"c".repeat(79)}..."`)
+  assert.isTrue(incoming.isWellFormed())
+  assert.isTrue(outgoing.isWellFormed())
+})
