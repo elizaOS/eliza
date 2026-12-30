@@ -421,7 +421,7 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
     senderId: "aci:alice",
     senderName: "Alice",
     timestamp: Date.now(),
-    text: "Ping inbound",
+    text: `${"p".repeat(199)}\u{1F600}tail`,
     out: false,
     reactions: [],
   })
@@ -523,6 +523,7 @@ it.live("All 17 Signal actions execute, anti-injection holds, undo window holds/
     assert.strictEqual(actions.length, 17)
     assert.strictEqual(postedNotices.length, 1)
     assert.strictEqual(postedNotices[0]?.chat, "aci:alice")
+    assert.strictEqual(postedNotices[0]?.body, "p".repeat(199))
     assert.ok(events.some((e) => e.kind === "messages" && e.chat === "aci:alice"))
     assert.ok(events.some((e) => e.kind === "chats"))
     const namedResults: ReadonlyArray<readonly [string, ActionResult | void]> = [
