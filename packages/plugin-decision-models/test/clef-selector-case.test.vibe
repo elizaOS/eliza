@@ -1,0 +1,48 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { Foreign } from "@elizaos/core"
+import { createCloudflareClefAdapter } from "../src/cloudflare.vibe"
+import { captureUrls } from node
+
+module node {
+  /** @throws {never} */
+  export function captureUrls(): { readonly urls: string[]; readonly fetchFn: typeof fetch } {
+    const urls: string[] = []
+    const fetchFn: typeof fetch = async (input) => {
+      urls.push(String(input))
+      return new Response(
+        JSON.stringify({ model: "clef-flash", answers: { q1: { type: "noul", noul: 0.5 } } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )
+    }
+    return { urls, fetchFn }
+  }
+}
+
+function runAsync<T>(fn: () => Promise<T>) {
+  return Effect.tryPromise({
+    try: fn,
+    catch: (cause) => new Foreign({ cause }),
+  })
+}
+
+it.live("reads a Clef model selector spelled in another case as the model it names", () => effect {
+  const { urls, fetchFn } = captureUrls()
+  const adapter = createCloudflareClefAdapter({
+    accountId: "acct_123",
+    apiToken: "cf-tok",
+    model: "@CF/Cloudflare/CLEF-FLASH",
+    fetchFn,
+  })
+  assert.strictEqual(adapter.model, "@cf/cloudflare/clef-flash")
+  const result = try runAsync(() =>
+    adapter.decide({
+      state: { msg: "ok" },
+      questions: { q1: { type: "noul", instructions: "Ok?" } },
+    }),
+  )
+  assert.strictEqual(result.model, "clef-flash")
+  assert.deepStrictEqual(urls, [
+    "https://api.cloudflare.com/client/v4/accounts/acct_123/ai/run/@cf/cloudflare/clef-flash",
+  ])
+})
