@@ -185,8 +185,11 @@ export function compactContextWindow(args: {
   const keepCount = Math.max(1, Math.min(args.retainTailTurns ?? 3, args.turns.length))
   const dropped = args.turns.length - keepCount
   const retained = args.turns.slice(args.turns.length - keepCount)
+  const boundedGoal = args.taskGoal.slice(0, 160)
+  const goalLast = boundedGoal.charCodeAt(boundedGoal.length - 1)
+  const goal = goalLast >= 0xd800 && goalLast <= 0xdbff ? boundedGoal.slice(0, -1) : boundedGoal
   const olderSummary = dropped > 0
-    ? `[Compacted ${dropped} prior turns for goal: ${args.taskGoal.slice(0, 160)}]`
+    ? `[Compacted ${dropped} prior turns for goal: ${goal}]`
     : ""
   const capacity = Math.max(0, Math.floor(budgetTokens * 3.5))
   const prefix = olderSummary && olderSummary.length + 1 < capacity ? `${olderSummary}\n` : ""
