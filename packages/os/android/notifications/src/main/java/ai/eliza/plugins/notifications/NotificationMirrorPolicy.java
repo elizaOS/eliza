@@ -114,7 +114,48 @@ public final class NotificationMirrorPolicy {
       return text;
     if (max < 1)
       return "";
-    // Do not split a surrogate pair at the bound.
-    return text.substring(0, Character.isHighSurrogate(text.charAt(max - 1)) ? max - 1 : max);
+    // Do not split a surrogate pair, a combining sequence, an emoji modifier,
+    // a ZWJ sequence or a regional-indicator pair at the bound: drop the cluster.
+    int end = Character.isHighSurrogate(text.charAt(max - 1)) ? max - 1 : max;
+    while (end > 0) {
+      if (Character.isHighSurrogate(text.charAt(end - 1))) {
+        end--;
+        continue;
+      }
+      if (text.charAt(end - 1) == '\u200D') {
+        // Cut right after a ZWJ: drop the ZWJ and the cluster before it.
+        end--;
+        if (end > 0) end -= Character.charCount(text.codePointBefore(end));
+        continue;
+      }
+      if (end < text.length()) {
+        int next = text.codePointAt(end);
+        int type = Character.getType(next);
+        if (next == 0x200D || (next >= 0x1F3FB && next <= 0x1F3FF)
+            || type == Character.NON_SPACING_MARK
+            || type == Character.COMBINING_SPACING_MARK || type == Character.ENCLOSING_MARK) {
+          // Cut inside a cluster: step back over the whole preceding code point,
+          // so an astral base is never split from its mark.
+          end -= Character.charCount(text.codePointBefore(end));
+          continue;
+        }
+      }
+      if (end >= 2 && isRegionalIndicator(text.codePointBefore(end))) {
+        int indicators = 0, at = end;
+        while (at >= 2 && isRegionalIndicator(text.codePointBefore(at))) {
+          indicators++;
+          at -= 2;
+        }
+        if (indicators % 2 == 1) {
+          end -= 2;
+          continue;
+        }
+      }
+      break;
+    }
+    return text.substring(0, end);
+  }
+  private static boolean isRegionalIndicator(int codePoint) {
+    return codePoint >= 0x1F1E6 && codePoint <= 0x1F1FF;
   }
 }
