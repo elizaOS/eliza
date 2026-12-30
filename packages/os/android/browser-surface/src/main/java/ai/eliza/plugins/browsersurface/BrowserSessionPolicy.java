@@ -72,6 +72,10 @@ public final class BrowserSessionPolicy {
     }
   }
 
+  private static boolean isSpace(char c) {
+    return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c);
+  }
+
   private static String origin(String value) {
     return value == null || value.length() > MAX_URL ? null : BrowserWebOrigin.of(value);
   }
@@ -100,9 +104,12 @@ public final class BrowserSessionPolicy {
     StringBuilder out = new StringBuilder();
     for (int i = 0; i < value.length(); i++) {
       char c = value.charAt(i);
-      out.append(c < 32 || c == 127 ? ' ' : c);
+      out.append(c < 32 || (c >= 127 && c <= 159) || c == '\u2028' || c == '\u2029' ? ' ' : c);
     }
-    return out.toString().trim();
+    int start = 0, end = out.length();
+    while (start < end && isSpace(out.charAt(start))) start++;
+    while (end > start && isSpace(out.charAt(end - 1))) end--;
+    return out.substring(start, end);
   }
 
   /**
