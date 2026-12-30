@@ -31,7 +31,7 @@ public final class SmsRoleConfiguration {
    String mmsDownloadedAction, String mmsResponseSentAction, String mmsFileAuthority,
    Class<? extends BroadcastReceiver> mmsResultReceiver, Class<? extends Activity> composeActivity, Class<? extends Activity> openActivity) {
   this.telephony = java.util.Objects.requireNonNull(telephony);
-  if (channelId == null || !channelId.matches("[A-Za-z0-9_.-]{1,64}") || channelName == null || channelName.trim().isEmpty() || channelName.length() > 64
+  if (channelId == null || !channelId.matches("[A-Za-z0-9_.-]{1,64}") || channelName == null || blank(channelName) || channelName.length() > 64
     || mmsDownloadedAction == null || !mmsDownloadedAction.matches("[A-Za-z0-9_.]{1,200}") || mmsResponseSentAction == null || !mmsResponseSentAction.matches("[A-Za-z0-9_.]{1,200}")
     || mmsDownloadedAction.equals(mmsResponseSentAction) || mmsFileAuthority == null || !mmsFileAuthority.matches("[A-Za-z0-9_.-]{1,200}"))
    throw new IllegalArgumentException("Invalid SMS role configuration");
@@ -40,5 +40,15 @@ public final class SmsRoleConfiguration {
   this.mmsResultReceiver = java.util.Objects.requireNonNull(mmsResultReceiver);
   this.composeActivity = java.util.Objects.requireNonNull(composeActivity);
   this.openActivity = java.util.Objects.requireNonNull(openActivity);
+ }
+
+ private static boolean blank(String value) {
+  // String.trim() only removes ASCII controls/spaces, so a name of only
+  // unicode spaces (NBSP, em space, narrow NBSP) would pass as a real name.
+  for (int i = 0; i < value.length(); i++) {
+   char c = value.charAt(i);
+   if (!Character.isWhitespace(c) && !Character.isSpaceChar(c)) return false;
+  }
+  return true;
  }
 }
