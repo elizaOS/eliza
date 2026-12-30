@@ -44,7 +44,7 @@ final class ReminderStore {
  private void cancelAlarm(Context context,String id,String occurrence){effect(()->context.getSystemService(AlarmManager.class).cancel(pending(context,id,occurrence)));}
  private void cancelNotification(Context context,String id){effect(()->context.getSystemService(NotificationManager.class).cancel(configuration.notificationTag(id),0));}
  static boolean validId(String id) { return id != null && id.matches("[A-Za-z0-9_-]{1,100}"); }
- private static boolean isSpace(char c) { return Character.isWhitespace(c) || Character.isSpaceChar(c); }
+ private static boolean isSpace(char c) { return c <= 0x20 || Character.isISOControl(c) || Character.isWhitespace(c) || Character.isSpaceChar(c); }
  /** Title with unicode-space padding removed like ASCII padding; a title of only such spaces trims to empty. */
  static String trimTitle(String title) { int start=0,end=title.length(); while(start<end&&isSpace(title.charAt(start)))start++; while(end>start&&isSpace(title.charAt(end-1)))end--; return title.substring(start,end); }
  /** Refusal before any write: the reminder ID is absent unless it already existed. */
@@ -124,7 +124,8 @@ final class ReminderStore {
  }
  private JSONObject schedule(Context context,String id,String title,String body,long at,JSONObject recurrence,JSONObject timing,boolean permissionAware)throws JSONException {
   if(timing!=null)timing=explicitTiming(timing,at,recurrence);
-  if (!validId(id) || title == null || trimTitle(title).isEmpty() || title.length() > 200 || body == null || body.length() > 4000) throw new IllegalArgumentException("Use a valid reminder ID, title up to 200 characters, and details up to 4000 characters");
+  String trimmedTitle = title == null ? "" : trimTitle(title);
+  if (!validId(id) || trimmedTitle.isEmpty() || trimmedTitle.length() > 200 || body == null || body.length() > 4000 || title.indexOf(0) >= 0 || body.indexOf(0) >= 0) throw new IllegalArgumentException("Use a valid reminder ID, title up to 200 characters, and details up to 4000 characters");
   if (at <= System.currentTimeMillis()) throw new IllegalArgumentException("Choose a future reminder time");
   SharedPreferences preferences = prefs(context);
   String reclaimedId = null, reclaimedRecord = null;
@@ -438,7 +439,8 @@ final class ReminderStore {
  }
  /** Undated to-do: no instant, no AlarmManager entry, no notification. */
  synchronized JSONObject saveTodo(Context context,String id,String title,String body)throws JSONException{
-  if (!validId(id) || title == null || trimTitle(title).isEmpty() || title.length() > 200 || body == null || body.length() > 4000 || title.indexOf(0)>=0 || body.indexOf(0)>=0) throw new IllegalArgumentException("Use a valid to-do ID, title up to 200 characters, and details up to 4000 characters");
+  String trimmedTitle = title == null ? "" : trimTitle(title);
+  if (!validId(id) || trimmedTitle.isEmpty() || trimmedTitle.length() > 200 || body == null || body.length() > 4000 || title.indexOf(0)>=0 || body.indexOf(0)>=0) throw new IllegalArgumentException("Use a valid to-do ID, title up to 200 characters, and details up to 4000 characters");
   JSONObject previous=read(context,id);
   if(previous!=null){
    // A retried save of the same to-do is idempotent; any other existing ID is refused.
