@@ -1,0 +1,19 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { PeerProfileWire } from "../src/wire.schema.vibe"
+
+it("no Telegram peer profile is shown counting fewer members than the page it lists", () => {
+  const decode = Schema.decodeUnknownOption(PeerProfileWire)
+  const profile = { chat: "chat:42", kind: "GroupChat", title: "Crew" }
+  const members = [
+    { id: "user:1", name: "Ada", role: "member" },
+    { id: "user:2", name: "Bo", role: "member" },
+    { id: "user:3", name: "Cy", role: "admin" },
+  ]
+  assert.isTrue(Option.isNone(decode({ ...profile, memberCount: 2, members })))
+  assert.isTrue(Option.isNone(decode({ ...profile, memberCount: 52, membersOffset: 50, members })))
+  assert.isTrue(Option.isSome(decode({ ...profile, memberCount: 3, members })))
+  assert.isTrue(Option.isSome(decode({ ...profile, memberCount: 53, membersOffset: 50, members })))
+  assert.isTrue(Option.isSome(decode({ ...profile, members })))
+  assert.isTrue(Option.isSome(decode(profile)))
+})
