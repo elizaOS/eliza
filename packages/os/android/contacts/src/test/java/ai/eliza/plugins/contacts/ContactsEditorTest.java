@@ -236,6 +236,7 @@ public final class ContactsEditorTest {
     invalid("a unicode-space-only name", () -> draft("\u00A0\u2009", list("number", "5550101", "home"), new JSONArray()));
     invalid("unicode-space-only notes are no contact", () -> ContactsEditor.draft("", new JSONArray(), new JSONArray(), null, null, "\u00A0\u2009"));
     require(ContactsEditor.typeValue(ContactsEditor.PHONE_TYPES, "custom:\u00A0") == -1, "a unicode-space-only custom label is refused");
+    require(ContactsEditor.typeName(ContactsEditor.PHONE_TYPES, 0, "\u00A0\u2009").equals("other"), "a unicode-space-only stored label reads as other");
     invalid("a name over the bound", () -> draft("x".repeat(257), new JSONArray(), new JSONArray()));
     invalid("a control character", () -> draft("Ada\u0000", new JSONArray(), new JSONArray()));
     invalid("a blank number", () -> draft("Ada", list("number", " ", "home"), new JSONArray()));
