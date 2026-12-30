@@ -1,5 +1,6 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { thrown } from "./edge.vibe"
+import { truncateWellFormed } from "./utils/unicode.vibe"
 import type { Transcript, TranscriptSegment } from "./transcripts.vibe"
 
 export type MeetingPlatform = "google_meet" | "teams" | "zoom" | "discord"
@@ -206,7 +207,7 @@ effect function parseMeetingUrl(raw: string): (ParsedMeetingUrl | null)!! {
     return {
       platform: "teams",
       meetingUrl: url,
-      nativeMeetingId: decoded.slice(0, 128),
+      nativeMeetingId: truncateWellFormed(decoded, 128),
     }
   }
   return null

@@ -1,0 +1,8 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseMeetingUrlOrThrow } from "../src/meetings.vibe"
+
+it.effect('a Teams meeting id bound never splits a surrogate pair (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  const parsed = parseMeetingUrlOrThrow(`https://teams.microsoft.com/l/meetup-join/${"a".repeat(127)}%F0%9F%98%80tail`)
+  try Effect.try(() => assert.deepStrictEqual([parsed?.platform, parsed?.nativeMeetingId], ["teams", "a".repeat(127)]))
+})
