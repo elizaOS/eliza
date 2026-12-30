@@ -29,7 +29,7 @@ public final class ReminderConfiguration {
   if(new java.util.HashSet<>(java.util.Arrays.asList(remindAction,decisionAction,openAction)).size()!=3)throw new IllegalArgumentException("Distinct actions required");
   if(new java.util.HashSet<>(java.util.Arrays.asList(idExtra,occurrenceExtra,decisionExtra)).size()!=3)throw new IllegalArgumentException("Distinct extras required");
  }
- private static String text(String value){if(value==null||value.trim().isEmpty()||value.length()>1024||value.indexOf(0)>=0)throw new IllegalArgumentException("Invalid reminder configuration");return value;}
+ private static String text(String value){if(value==null||value.codePoints().allMatch(c->Character.isWhitespace(c)||Character.isSpaceChar(c))||value.length()>1024||value.indexOf(0)>=0)throw new IllegalArgumentException("Invalid reminder configuration");return value;}
  private static String preference(String value){if(value==null||!value.matches("[A-Za-z0-9_-]{1,128}"))throw new IllegalArgumentException("Invalid reminder preference name");return value;}
  private static String uri(String value){text(value);if(!value.endsWith(":")&&!value.endsWith("/"))throw new IllegalArgumentException("URI prefix must end at a separator");android.net.Uri parsed=android.net.Uri.parse(value+"probe");if(parsed.getScheme()==null||parsed.getQuery()!=null||parsed.getFragment()!=null)throw new IllegalArgumentException("Invalid reminder URI prefix");return value;}
  String notificationTag(String id){return notificationTagPrefix+id;}
