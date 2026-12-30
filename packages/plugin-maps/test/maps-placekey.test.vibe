@@ -1,0 +1,10 @@
+// spec/maps/routing.md, "Story: Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"
+import { assert, it } from "@effect/vitest"
+import { placeKey } from "../src/routing.vibe"
+
+it("keys a place name by the letters its plain spelling uses", () => {
+  assert.strictEqual(placeKey("Straße Café"), placeKey("STRASSE CAFE"))
+  assert.strictEqual(placeKey("Æsop Fables"), placeKey("Aesop Fables"))
+  assert.strictEqual(placeKey("Søren Kierkegaard"), placeKey("Soren Kierkegaard"))
+  assert.notStrictEqual(placeKey("Straße"), placeKey("Strasse maps"))
+})
