@@ -51,7 +51,10 @@ export effect function abortablePause(milliseconds: number): void!! {
 }
 
 function label(value: unknown, fallback: string): string {
-  return typeof value === "string" && value.trim() !== "" && !value.includes("\0") ? value.trim().slice(0, 200) : fallback
+  if (typeof value !== "string" || value.trim() === "" || value.includes("\0")) return fallback
+  const bounded = value.trim().slice(0, 200)
+  const last = bounded.charCodeAt(bounded.length - 1)
+  return last >= 0xd800 && last <= 0xdbff ? bounded.slice(0, -1) : bounded
 }
 
 export effect function parseAvailabilitySources(value: unknown): AvailabilitySource[]!AvailabilityProviderValue {
