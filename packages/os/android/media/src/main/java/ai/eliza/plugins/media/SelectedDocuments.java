@@ -364,7 +364,7 @@ public final class SelectedDocuments {
   }
 
   private static boolean isSpace(char c) {
-    return Character.isWhitespace(c) || Character.isSpaceChar(c);
+    return c <= ' ' || Character.isWhitespace(c) || Character.isSpaceChar(c);
   }
 
   // spec/os/android/files/documentGrants.md, "A rename rebinds the same selection to the provider's returned document only while access allows"
