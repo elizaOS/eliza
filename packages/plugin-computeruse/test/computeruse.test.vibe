@@ -757,6 +757,11 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const afterStopReply = try promise(async () => pluginSessionsGet?.handler({ parameters: new Map(), query: new Map(), headers: new Map(), body: undefined, signal: new AbortController().signal }))
       const autoEnableEnv = try promise(async () => computerUsePlugin.autoEnable?.shouldEnable?.({ COMPUTER_USE_ENABLED: "1" }, {}))
       const autoEnableOff = try promise(async () => computerUsePlugin.autoEnable?.shouldEnable?.({}, {}))
+      const priorEnabled = process.env.COMPUTER_USE_ENABLED
+      process.env.COMPUTER_USE_ENABLED = "true"
+      const trueEnabledSvc = new ComputerUseService(undefined, { driver: makeFakeDriver(png, log) })
+      if (priorEnabled === undefined) delete process.env.COMPUTER_USE_ENABLED
+      else process.env.COMPUTER_USE_ENABLED = priorEnabled
       const tmpFile = try Effect.orDie(Effect.try({ try: () => makeTempFilePath("cua-test", ".txt"), catch: (e) => e }))
       const wrote = try promise(() => service.executeFileAction({ action: "write", path: tmpFile, content: "hello world" }))
       const edited = try promise(() => service.executeFileAction({ action: "edit", path: tmpFile, oldText: "world", newText: "eliza" }))
@@ -817,6 +822,7 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual((afterStopReply as { readonly status: number }).status, 503)
         assert.strictEqual(autoEnableEnv, true)
         assert.strictEqual(autoEnableOff, false)
+        assert.strictEqual(trueEnabledSvc.getConfig().enabled, true)
         assert.strictEqual(wrote.success, true)
         assert.strictEqual(edited.success, true)
         assert.strictEqual(readBack.content, "hello eliza")
