@@ -242,7 +242,14 @@ export function filterTime(value: string, end = false): number {
   return end ? Date.parse(`${value}T24:00`) - 1 : Date.parse(`${value}T00:00`)
 }
 
-const words = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^\p{L}\p{N}\p{M}]+/u).filter((word) => word !== "")
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+}
+
+// A file filter by the plain spelling of a name: combining marks stripped
+// and the Latin letters that do not decompose mapped to the spelling
+// people type without them (ß as ss, ø as o, æ as ae).
+const words = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter).split(/[^\p{L}\p{N}\p{M}]+/u).filter((word) => word !== "")
 
 function kindMatches(kind: FilterKind, entry: StorageEntry): boolean {
   if (kind === "folder") return entry.directory
