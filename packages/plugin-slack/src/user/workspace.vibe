@@ -17,6 +17,14 @@ import {
 } from "./rich.vibe"
 import { SlackLost, slackMethod, slackReadMethod, slackTsMicros, slackTsOf, slackUploadBytes, type SlackFailure, type SlackWeb } from "./web.vibe"
 
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", ẞ: "ss", æ: "ae", Æ: "ae", œ: "oe", Œ: "oe", ø: "o", Ø: "o",
+  đ: "d", Đ: "d", ł: "l", Ł: "l", þ: "th", Þ: "th", ð: "d", Ð: "d",
+}
+const foldedSearch = (text: string) => text.normalize("NFKD")
+  .replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC")
+  .replace(/[ßẞæÆœŒøØđĐłŁþÞðÐ]/gu, (letter) => plainLetters[letter] ?? letter)
+  .toLowerCase()
 export const OptString = Schema.optionalKey(Schema.NullOr(Schema.String))
 const ChannelText = Schema.optionalKey(Schema.NullOr(Schema.Struct({ value: OptString })))
 const Channel = Schema.Struct({
@@ -854,12 +862,12 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       const { value: list } = try listed(accountId)
       const owner = try safeOwner(accountId)
       const people = try safeDirectory(accountId)
-      const wanted = query.trim().toLowerCase()
+      const wanted = foldedSearch(query.trim())
       const views: SlackConversationView[] = []
       for (const conversation of sorted(cache, list)) {
         const view = try viewOf(accountId, cache, conversation, owner, people)
         if (!slackInSection({ kind: slackModelKind(conversation.kind), unread: view.unread, mentions: view.mentions, threadReplies: view.threadReplies }, sectionOf[section])) continue
-        if (wanted !== "" && !view.title.toLowerCase().includes(wanted) && !conversation.name.toLowerCase().includes(wanted)) continue
+        if (wanted !== "" && !foldedSearch(view.title).includes(wanted) && !foldedSearch(conversation.name).includes(wanted)) continue
         views.push(view)
       }
       if (caches.get(accountId) !== cache || cache.conversationsEpoch !== epoch) throw new SlackLost({ stage: "interrupted" })
@@ -904,10 +912,10 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
     users: effect (accountId, query) => {
       const person = slackMemberId.test(query.trim()) ? (member(accountId, query.trim()) catch () => undefined) : undefined
       if (person !== undefined) return [person.view]
-      const wanted = query.trim().toLowerCase().replace(/^@(?=.)/, "")
+      const wanted = foldedSearch(query.trim().replace(/^@(?=.)/, ""))
       return [...(try directory(accountId)).value.byId.values()]
         .filter((entry) => entry.view.deactivated !== true)
-        .filter((entry) => wanted === "" || entry.view.id.toLowerCase() === wanted || entry.view.name.toLowerCase().includes(wanted) || entry.view.realName.toLowerCase().includes(wanted) || entry.handle.toLowerCase().includes(wanted))
+        .filter((entry) => wanted === "" || entry.view.id.toLowerCase() === wanted || foldedSearch(entry.view.name).includes(wanted) || foldedSearch(entry.view.realName).includes(wanted) || foldedSearch(entry.handle).includes(wanted))
         .map((entry) => entry.view)
         .slice(0, 50)
     },
