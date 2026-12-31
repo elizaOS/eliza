@@ -10,6 +10,12 @@ import { OccurrenceAnswer, RoutineCreate, RoutineRequest, RoutineUpdate } from "
 import { hhmm, minuteOf } from "./time.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+}
+
+const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
 export const routineKind = "personal-assistant.routine"
 export const routineNudgeKind = "personal-assistant.routine-nudge"
 
@@ -369,8 +375,8 @@ const statusOf = { pause: "paused", resume: "active", archive: "archived" } as c
 const answeredWords = { complete: "Marked done", skip: "Skipped", snooze: "Snoozed", mute: "Muted", unmute: "Unmuted" } as const satisfies Record<OccurrenceAnswer["op"], string>
 
 export effect function namedRoutines(target: string) {
-  const name = target.trim().toLowerCase()
-  return (try routineIndex()).routines.filter((record) => record.routineId === target || record.title.trim().toLowerCase() === name)
+  const name = foldPlain(target.trim())
+  return (try routineIndex()).routines.filter((record) => record.routineId === target || foldPlain(record.title.trim()) === name)
 }
 
 export effect function listRoutines() {
