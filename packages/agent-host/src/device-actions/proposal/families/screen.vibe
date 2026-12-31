@@ -71,11 +71,10 @@ const approvalWords = new Set(["approve", "confirm", "allow", "accept", "authori
 const blockedClause = /\b(?:don['’]t|do not|never|without|instead|unless|but|then|whether|what)\b/u
 const pressShape = /^(?:press|tap(?: on)?|click(?: on)?|hit|push|toggle|select|choose|pick|open|show(?: me)?|switch to|go to) (.+)$/u
 const dismissShape = /^(cancel|close|dismiss)(?: (?:this|that|it)\b.*)?$/u
-const fillShapes: readonly { readonly shape: RegExp; readonly field: 1 | 2; readonly value: 1 | 2 }[] = [
-  { shape: /^(?:type|put|enter|write|input|add) (.+) (?:in|into|on) (.+)$/iu, field: 2, value: 1 },
-  { shape: /^(?:fill(?: in| out)?|set|change|edit|update|make|replace) (.+?) (?:with|to(?: be| say| read)?|as) (.+)$/iu, field: 1, value: 2 },
-  { shape: /^(?:tap|click|press|select|open)(?: on)? (.+?) and (?:type|enter|write|put|input) (.+)$/iu, field: 1, value: 2 },
-  { shape: /^draft (email (?:text|body)) (.+)$/iu, field: 1, value: 2 },
+const fillShapes = [
+  /^(?:fill(?: in| out)?|set|change|edit|update|make|replace) (.+?) (?:with|to(?: be| say| read)?|as) (.+)$/iu,
+  /^(?:tap|click|press|select|open)(?: on)? (.+?) and (?:type|enter|write|put|input) (.+)$/iu,
+  /^draft (email (?:text|body)) (.+)$/iu,
 ]
 const leadingDeterminer = /^(?:(?:the|my|this|that|a|an) )+/u
 const affirmations = /^(?:(?:yes|yeah|yep|yup|ok|okay|sure|confirm(?:ed)?|please|go ahead(?: and)?|do it)(?:[ ,.!]+|$))+/u
@@ -110,14 +109,16 @@ function commandOf(text: string): string {
 }
 
 type OwnerScreenWords =
-  | { readonly kind: "Command"; readonly command: string }
+  | { readonly kind: "Command"; readonly command: string; readonly fill: ReturnType<typeof commandFill> }
   | { readonly kind: "Multiline"; readonly literal: ReturnType<typeof literalScreenFill> }
 
 function requestWords(turn: Hearing, screen: ScreenDescription): OwnerScreenWords {
   const raw = turn.message.content.text
-  return typeof raw === "string" && raw.includes("\n") && /^(?:fill|set) /iu.test(raw) && raw.trim() === turn.ownerText
-    ? { kind: "Multiline", literal: literalScreenFill(screen.controls, raw) }
-    : { kind: "Command", command: commandOf(turn.ownerText) }
+  if (typeof raw === "string" && raw.includes("\n") && /^(?:fill|set) /iu.test(raw) && raw.trim() === turn.ownerText) {
+    return { kind: "Multiline", literal: literalScreenFill(screen.controls, raw) }
+  }
+  const command = commandOf(turn.ownerText)
+  return { kind: "Command", command, fill: commandFill(command, screen) }
 }
 
 function quotedValue(words: string): string | undefined {
@@ -150,21 +151,38 @@ function inboxComposer(screen: ScreenDescription): boolean {
   return screen.view === "inbox" && fields.length === 2 && new Set(fields.map((field) => normalized(field.label))).size === 2 && fields.every((field) => field.disabled !== true)
 }
 
+function commandFill(command: string, screen: ScreenDescription) {
+  const typing = /^(?:type|put|enter|write|input|add) (.+)$/iu.exec(command)?.[1]
+  if (typing !== undefined) {
+    const splits = [...typing.matchAll(/(?=( (?:in|into|on) ))/giu)].flatMap((split) => {
+      const words = typing.slice(0, split.index)
+      const quoted = quotedValue(words)
+      if (!words || (quoted === undefined && /^["“]/u.test(words))) return []
+      const field = phraseOf(typing.slice(split.index + split[1].length))
+      return field ? [{ field, value: quoted ?? unpunctuated(words) }] : []
+    })
+    if (splits.length <= 1) return splits[0]
+    const labels = new Set(screen.controls.map(({ label }) => normalized(label)))
+    const matches = splits.filter(({ field }) => [field, bareOf(field)].some((name) =>
+      labels.has(name) || (!screen.truncated && labels.has(name.replace(fillRoleNoun, "")))))
+    return matches.length === 1 ? matches[0] : undefined
+  }
+  for (const shape of fillShapes) {
+    const parts = shape.exec(command)
+    if (parts) return { field: phraseOf(parts[1]), value: quotedValue(parts[2]) ?? unpunctuated(parts[2]) }
+  }
+}
+
 function filledWith(request: OwnerScreenWords, screen: ScreenDescription, control: ScreenControl): readonly string[] {
   if (request.kind === "Multiline") {
     const { literal } = request
     return literal !== undefined && literal.label === control.label ? [literal.value] : []
   }
-  return fillShapes.flatMap(({ shape, field, value: at }) => {
-    const parts = shape.exec(request.command)
-    const phrase = parts?.[field]
-    const words = parts?.[at]
-    if (phrase === undefined || words === undefined) return []
-    const named = phraseOf(phrase)
-    const alias = inboxComposer(screen) ? inboxFields.get(bareOf(named).replace(fillRoleNoun, "")) : undefined
-    const names = alias === undefined ? namesControl(named, control, screen) : alias === normalized(control.label)
-    return names ? [quotedValue(words) ?? unpunctuated(words)] : []
-  })
+  if (request.fill === undefined) return []
+  const { field, value } = request.fill
+  const alias = inboxComposer(screen) ? inboxFields.get(bareOf(field).replace(fillRoleNoun, "")) : undefined
+  const names = alias === undefined ? namesControl(field, control, screen) : alias === normalized(control.label)
+  return names ? [value] : []
 }
 
 const wordsOf = (text: string) => normalized(text).replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter((word) => word !== "")
