@@ -335,7 +335,13 @@ module node {
     }
   }
 
-  function cosineSimilarity(left: readonly number[], right: readonly number[]): number {
+  const plainLetters: Readonly<Record<string, string>> = {
+    ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+  }
+
+  const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
+    function cosineSimilarity(left: readonly number[], right: readonly number[]): number {
     if (left.length === 0 || left.length !== right.length) return -1
     let dot = 0
     let normLeft = 0
@@ -1364,7 +1370,7 @@ module node {
     }
 
     async searchMessages(params: Parameters<IDatabaseAdapter["searchMessages"]>[0]): Promise<MessageSearchHit[]> {
-      const q = params.query.trim().toLowerCase()
+      const q = foldPlain(params.query.trim())
       if (q.length === 0 || params.roomIds.length === 0) return []
       const memories = await this.getMemoriesByRoomIds({
         roomIds: params.roomIds,
@@ -1376,7 +1382,7 @@ module node {
           const at = m.createdAt ?? 0
           return (params.since === undefined || at >= params.since)
             && (params.until === undefined || at <= params.until)
-            && (m.content.text?.toLowerCase().includes(q) ?? false)
+            && (m.content.text !== undefined && foldPlain(m.content.text).includes(q))
         })
         .map((memory) => ({ memory, ftsRank: 1, trigramSimilarity: 1 }))
       const offset = params.offset ?? 0
