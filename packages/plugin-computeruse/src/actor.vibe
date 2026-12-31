@@ -140,6 +140,12 @@ export interface Actor {
   ground(args: ActorGroundArgs): Promise<GroundingResult | null>
 }
 
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+}
+
+const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
 export class OcrCoordinateGroundingActor implements Actor {
   readonly name = "ocr-ax-grounder"
 
@@ -156,9 +162,9 @@ export class OcrCoordinateGroundingActor implements Actor {
         }
       }
     }
-    const needle = args.instruction.trim().toLowerCase()
+    const needle = foldPlain(args.instruction.trim())
     if (needle.length > 0) {
-      const axMatch = args.scene.ax.find((node) => node.label.toLowerCase().includes(needle))
+      const axMatch = args.scene.ax.find((node) => foldPlain(node.label).includes(needle))
       if (axMatch) {
         return {
           displayId: axMatch.displayId,
@@ -168,7 +174,7 @@ export class OcrCoordinateGroundingActor implements Actor {
           reason: `Matched AX node "${axMatch.label}"`,
         }
       }
-      const ocrMatch = args.scene.ocr.find((box) => box.text.toLowerCase().includes(needle))
+      const ocrMatch = args.scene.ocr.find((box) => foldPlain(box.text).includes(needle))
       if (ocrMatch) {
         return {
           displayId: ocrMatch.displayId,
