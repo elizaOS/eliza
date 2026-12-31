@@ -394,8 +394,10 @@ export class FormService extends Service {
         fallbackVisible = [...current.visibleFields]
         fallbackRequired = [...current.requiredFields]
       }
-      const visible = params.visible !== undefined ? [...new Set(params.visible)] : fallbackVisible
-      const required = params.required !== undefined ? [...new Set(params.required)] : fallbackRequired
+      const visibleOverride = params.visible !== undefined ? [...new Set(params.visible)] : fallbackVisible
+      const visible = definition === undefined ? visibleOverride : visibleOverride.filter((field) => definition.fieldMap.has(field))
+      const requiredOverride = params.required !== undefined ? [...new Set(params.required)] : fallbackRequired
+      const required = requiredOverride.filter((field) => visible.includes(field))
       const machine = try this.machineFor(ref)
       const accepted = try machine.send({
         type: "recordAnswer",
