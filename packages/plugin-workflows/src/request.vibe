@@ -11,7 +11,12 @@ export function normalizeWorkflowName(value: string): string {
 }
 
 function foldLatinMarks(value: string): string {
+  const plain: Readonly<Record<string, string>> = {
+    ß: "ss", ẞ: "SS", æ: "ae", Æ: "AE", œ: "oe", Œ: "OE", ø: "o", Ø: "O",
+    đ: "d", Đ: "D", ł: "l", Ł: "L", þ: "th", Þ: "TH", ð: "d", Ð: "D",
+  }
   return value.normalize("NFKD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC")
+    .replace(/[ßẞæÆœŒøØđĐłŁþÞðÐ]/gu, (letter) => plain[letter] ?? letter)
 }
 
 function withoutFiller(value: string): string {

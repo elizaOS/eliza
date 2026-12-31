@@ -666,6 +666,9 @@ it.live(`Change the workflow I named in my own words (spec/workflow/index.md, "S
   const cafeSearch = try say("find cafe", { action: "search", query: "cafe" })
   const longerCafeCreated = try say("create a workflow called Cafe brief archive", { action: "create", name: "Cafe brief archive" })
   const cafeLookup = try say("show me the Cafe brief workflow", { action: "get", workflowName: "Cafe brief" })
+  const strasseCreated = try say("create a workflow called Straße brief", { action: "create", name: "Straße brief" })
+  const strasseSearch = try say("find strasse", { action: "search", query: "strasse" })
+  const strasseLookup = try say("show me the Strasse brief workflow", { action: "get", workflowName: "Strasse brief" })
   const asciiCafeCreated = try say("create a workflow called Cafe brief", { action: "create", name: "Cafe brief" })
   const exactAccentLookup = try say("show me Café brief", { action: "get", workflowName: "Café brief" })
   const exactAsciiLookup = try say("show me Cafe brief", { action: "get", workflowName: "Cafe brief" })
@@ -687,6 +690,9 @@ it.live(`Change the workflow I named in my own words (spec/workflow/index.md, "S
     cafeSearch: namesOf(cafeSearch.data)[0],
     longerCafeCreated: code(longerCafeCreated),
     cafeLookup: [cafeLookup.success, wfName(cafeLookup)],
+    strasseCreated: code(strasseCreated),
+    strasseSearch: namesOf(strasseSearch.data).includes("Straße brief"),
+    strasseLookup: [strasseLookup.success, wfName(strasseLookup)],
     asciiCafeCreated: code(asciiCafeCreated),
     exactAccentLookup: [exactAccentLookup.success, wfName(exactAccentLookup)],
     exactAsciiLookup: [exactAsciiLookup.success, wfName(exactAsciiLookup)],
@@ -703,6 +709,9 @@ it.live(`Change the workflow I named in my own words (spec/workflow/index.md, "S
     cafeSearch: "Café brief",
     longerCafeCreated: "applied",
     cafeLookup: [true, "Café brief"],
+    strasseCreated: "applied",
+    strasseSearch: true,
+    strasseLookup: [true, "Straße brief"],
     asciiCafeCreated: "applied",
     exactAccentLookup: [true, "Café brief"],
     exactAsciiLookup: [true, "Cafe brief"],
