@@ -1324,6 +1324,13 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
           is_bot: true,
           profile: { display_name: "Deploy Bot", image_72: "http://insecure.example/bot.png" },
         })
+        slack.addUser({
+          id: "USOREN",
+          name: "s.s",
+          real_name: "Søren Straße",
+          is_bot: false,
+          profile: { display_name: "Søren Straße", real_name: "Søren Straße" },
+        })
         slack.addChannel({
           id: "CRELEASE",
           name: "release-ops",
@@ -1352,6 +1359,9 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         assert.deepEqual(bots, [{ id: "UBOT1", name: "Deploy Bot", realName: "Deploy Bot", isBot: true }])
         assert.deepEqual(await run(agent.users("T1", "deploybot")), bots)
         assert.deepEqual(await run(agent.users("T1", "@deploybot")), bots)
+        const soren = [{ id: "USOREN", name: "Søren Straße", realName: "Søren Straße" }]
+        assert.deepEqual(await run(agent.users("T1", "soren")), soren)
+        assert.deepEqual(await run(agent.users("T1", "strasse")), soren)
 
         const conversations = await run(agent.conversations("T1", "all", ""))
         const dmBob = conversations.conversations.find((item) => item.id === "DBOB")
