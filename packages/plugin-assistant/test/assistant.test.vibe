@@ -5,7 +5,7 @@ import { Deferred, Fiber } from "effect"
 import { negotiatedOwnerTurn, type DeviceTurn, activityLabel, ownerApprovals, parseLaunch, scheduledTasksServiceType, startAgent, type ScheduledTasksApi } from "@elizaos/agent-host"
 import { readOperation, type CheckedOperation, admitRoute } from "@elizaos/agent"
 import { reminderProposalFamily } from "../src/device-proposals.vibe"
-import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, executePlannedToolCall, loadService, readReminderPresentation, resolveActionContexts, validateToolArgs, ChannelType, ModelType, stringToUuid, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
+import { attestAuthenticatedApiDeliveryAudience, canActionRun, ContextRegistry, executePlannedToolCall, loadService, createReminderPresentation, readReminderPresentation, resolveActionContexts, validateToolArgs, ChannelType, ModelType, stringToUuid, type ActionResult, type IAgentRuntime, type Memory, type RegisteredEvaluator, type UUID } from "@elizaos/core"
 import { calendarHost, CalendarService, cloudCalendar, runCalendarAction } from "@elizaos/plugin-calendar"
 import { briefAction, composeBrief, recalibrateBrief } from "../src/brief.vibe"
 import { checkinKind, checkinSchedules, collectFacts, followOwnerClock, reconcileCheckins, runCheckin, checkinReport, setCheckinTimes } from "../src/checkin.vibe"
@@ -17,7 +17,7 @@ import { followupIndex, followupTick } from "../src/followups.vibe"
 import { changeGoal, goalCheckinKind, listGoals, deliverGoalCheckin } from "../src/goals.vibe"
 import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, escalateReminder, listReminders, moveReminder, ownerRemindersAction, reminderKind, reminderReply, remindersContext, renameReminder, retractRecentSave, setReminderIntensity } from "../src/reminders.vibe"
 import type { ReminderDue } from "../src/requests.schema.vibe"
-import { Calendar, CalendarUnavailable, Model, Scheduler, issueReminderPresentation, onAgent, writeRecord } from "../src/host.vibe"
+import { Calendar, CalendarUnavailable, Model, Presenter, Scheduler, issueReminderPresentation, onAgent, writeRecord } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
 import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, listRoutines, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
@@ -329,6 +329,25 @@ it.effect('A save that failed and then succeeded is reported saved, and one that
     try equal([recovered.success, lost.success, lost.text], [true, false, "I couldn't confirm the reminder was saved. Check your reminders before relying on it."])
     try equal([recovered.userFacingText, recovered.text?.startsWith("I'll remind you:"), recovered.effectReceipts?.filter((receipt) => receipt.outcome === "applied").length], [undefined, true, 1])
   }
+})
+
+it.effect('A presentation the authority never issued is not delivered, and the issued one is (spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery")', effect () => {
+  const posted: string[] = []
+  const runtime: IAgentRuntime = {
+    agentId: "agent-1",
+    createMemory: async (memory: Memory) => { posted.push(memory.content.text ?? ""); return memory },
+  } as never
+  const outcome = try tryPromise(() => onAgent(runtime, effect {
+    const presenter = try Presenter
+    const forged = createReminderPresentation("Take vitamins", "Take vitamins", "Reminder")
+    const refused = presenter.present({ taskId: "forged", kind: "reminder", roomId: "room-1" as UUID, presentation: forged, conversationOnly: true }) catch (failed) => failed.ending
+    const issued = try issueReminderPresentation("Take vitamins", "Take vitamins", "Reminder")
+    if (issued !== undefined) {
+      try presenter.present({ taskId: "issued", kind: "reminder", roomId: "room-1" as UUID, presentation: issued, conversationOnly: true })
+    }
+    return refused
+  }))
+  try equal([outcome, posted], ["NothingSent", ["Take vitamins"]])
 })
 
 it.effect('A fired reminder reaches the owner once as the exact presentation issued for it, is sent again only when nothing left, can be dismissed by its title, and a silent one only posts in its conversation (spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery"; spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/reminderEscalation.md, "A reminder, nudge or check-in that may have reached the owner is never sent again"; spec/assistant/reminders.md, "A silent reminder comes due without a phone notification")', effect () => {
