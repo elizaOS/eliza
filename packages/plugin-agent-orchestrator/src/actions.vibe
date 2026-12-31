@@ -826,6 +826,12 @@ async function handleSend(runtime: IAgentRuntime, acp: AcpService, tasks: Orches
   }
 }
 
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+}
+
+const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
 async function handleStopOrCancel(
   runtime: IAgentRuntime,
   acp: AcpService,
@@ -837,7 +843,8 @@ async function handleStopOrCancel(
 ): Promise<ActionResult> {
   const sessionId = strParam(bag, "sessionId")
   const taskId = strParam(bag, "taskId") ?? strParam(bag, "threadId")
-  const search = strParam(bag, "search")?.toLowerCase()
+  const searchText = strParam(bag, "search")
+  const search = searchText ? foldPlain(searchText) : undefined
   const allFlag = boolParam(bag, "all") === true
   const invalid = ["sessionId", "taskId", "threadId", "search"].some((key) => Object.hasOwn(bag, key) && !strParam(bag, key))
     || (Object.hasOwn(bag, "all") && typeof bag.all !== "boolean")
@@ -872,7 +879,7 @@ async function handleStopOrCancel(
           return roomLive.filter((s) => ids.has(s.id) || s.taskId === taskId)
         })()
       : op === "cancel" && search && !sessionId
-        ? roomLive.filter((s) => `${s.id} ${s.label} ${s.workdir}`.toLowerCase().includes(search))
+        ? roomLive.filter((s) => foldPlain(`${s.id} ${s.label} ${s.workdir}`).includes(search))
         : (() => {
             const single = sessionId ? acp.getSession(sessionId) : undefined
             return single && !isSessionTerminal(single.status) ? [single] : []
@@ -882,7 +889,7 @@ async function handleStopOrCancel(
         if (!implicitTargetReachable(typeof entry.spawnOptions.metadata?.roomId === "string" ? entry.spawnOptions.metadata.roomId : "", message.roomId)) return false
         if (allFlag) return true
         if (taskId) return entry.taskId === taskId
-        if (search) return `${entry.id} ${entry.spawnOptions.label ?? entry.agentType} ${entry.spawnOptions.workdir}`.toLowerCase().includes(search)
+        if (search) return foldPlain(`${entry.id} ${entry.spawnOptions.label ?? entry.agentType} ${entry.spawnOptions.workdir}`).includes(search)
         return false
       })
     : []
