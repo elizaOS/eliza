@@ -1259,6 +1259,9 @@ it.effect('Refuse a Notes edit carrying two edit forms instead of silently dropp
     textEdit: { field: "body", oldText: "milk", newText: "oat milk" },
     content: "Shopping\n- eggs",
   }, made.snapshot.revision)), "NOTES_VALIDATION_FAILED")
+  assert.equal(try code(notes.update({ id }, { content: null, title: "Other" } as never, made.snapshot.revision)), "NOTES_VALIDATION_FAILED")
   const after = try notes.snapshot()
   assert.deepEqual([after.revision, after.notes[0]?.title, after.notes[0]?.body], [made.snapshot.revision, "Groceries", "\n- milk"])
+  const retitled = try notes.update({ id }, { title: "Shopping", format: { kind: "text", data: { source: "device-a" } } }, made.snapshot.revision)
+  assert.deepEqual([retitled.value.title, retitled.value.body, retitled.value.format], ["Shopping", "\n- milk", { kind: "text", data: { source: "device-a" } }])
 })
