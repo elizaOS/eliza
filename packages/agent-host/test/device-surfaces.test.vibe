@@ -261,6 +261,8 @@ module node {
       notFound: lastToolText(cloud).includes("SCREEN_CONTROL_NOT_FOUND"),
     })
     const firstName = { role: "field", label: "First name" } as const
+    const chatSearch = { role: "field", label: "Search messages in chat" } as const
+    const typeInChat = "Type Tokyo into the Search messages in chat field"
     const searchMaps = { role: "field", label: "Search Maps" } as const
     const takePhoto = { role: "button", label: "Take photo", consequence: "outward" } as const
     const backToCalendar = { role: "button", label: "Back to calendar" } as const
@@ -294,6 +296,8 @@ module node {
         await ask("Tap the search bar and type coffee", "maps", searchMaps, "coffee"),
         await ask("Type 4159611510 in the To field.", "messages", { role: "field", label: "To" }, "4159611510"),
         await ask("Close this without saving", "calendar", backToCalendar, undefined, calendarForm),
+        await ask(typeInChat, "signal", chatSearch, "Tokyo"),
+        await ask('Enter "Meet in Rome!" in Search messages in chat', "telegram", chatSearch, "Meet in Rome!", { controls: [chatSearch], truncated: true }),
       ],
       unrelated: [
         await ask("What does Flash on do?", "camera", flash),
@@ -330,6 +334,9 @@ module node {
         await ask("Type Paris into Search", "browser", search, "London"),
         await ask("Make it selfie view", "camera", { role: "option", label: "Switch to front camera" }),
         await ask("Type coffee into the search field", "maps", searchMaps, "coffee", { controls: [searchMaps, { role: "field", label: "Search history" }], truncated: false }),
+        await ask(typeInChat, "signal", chatSearch, "Tokyo into the Search messages"),
+        await ask(typeInChat, "signal", chatSearch, "Tokyo", { controls: [chatSearch, { role: "field", label: "Chat" }], truncated: false }),
+        await ask(typeInChat, "signal", chatSearch, "Tokyo", { controls: [chatSearch], truncated: true }),
       ],
       pressNotHandedBack: offered(cloud, 1).description.includes("When the owner says to tap, press, open, show, select or switch to a control the screen description lists, a tab included, propose screen_press of it, even when no other operation does that work: a press does only what its control does on the phone, such as opening an editor or going back; the phone decides whether it needs review."),
       reviewAsked: offered(cloud, 1).description.includes("your screen_press proposal in this turn is what puts that card before them"),
@@ -1047,10 +1054,10 @@ it.live(`Use the screen only as the owner asked (spec/agent/deviceActions/operat
   const observed = try deviceJourney({ allowed: ["REPLY", "IGNORE", "NONE", proposeTool] }, "use the requested screen controls", proposeScreenControls)
   try Effect.try(() => assert.deepStrictEqual(observed, {
     listed: [{ offered: [], notFound: true }, { offered: [], notFound: true }],
-    positive: Array<"direct"[]>(26).fill(["direct"]),
+    positive: Array<"direct"[]>(28).fill(["direct"]),
     unrelated: Array<never[]>(11).fill([]),
     dedicated: [[], [], []],
-    reviewed: Array<"review"[]>(16).fill(["review"]),
+    reviewed: Array<"review"[]>(19).fill(["review"]),
     pressNotHandedBack: true,
     reviewAsked: true,
     marks: [true, true],
@@ -1064,7 +1071,9 @@ it.live(`Use the screen only as the owner asked (spec/agent/deviceActions/operat
       'screen_press of "Timers"', 'screen_press of "New note"', 'screen_press of "Voicemail"', 'screen_press of "Voicemail"', 'screen_press of "This event only"', 'screen_press of "Search"',
       'screen_press of "Cancel"', 'screen_fill of "First name" with "QA"', 'screen_fill of "First name" with "Test"',
       'screen_fill of "Search cities" with "Tokyo"', 'screen_fill of "Search Maps" with "coffee"', 'screen_fill of "To" with "4159611510"', 'screen_press of "Back to calendar"',
+      'screen_fill of "Search messages in chat" with "Tokyo"', 'screen_fill of "Search messages in chat" with "Meet in Rome!"',
       'screen_press of "Zoom 2x"', 'screen_press of "Delete event"', 'screen_press of "Lap"', 'screen_press of "This phone"', 'screen_fill of "Search" with "Paris"',
+      'screen_fill of "Search messages in chat" with "Tokyo"',
     ],
     inbox: {
       literals: [["direct"], ["direct"], ["direct"], ["direct"]],
