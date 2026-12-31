@@ -12,6 +12,7 @@ export interface SolanaWallet { readonly seed: Uint8Array; readonly address: str
 export interface SolanaChain {
   readonly url: string
   genesisHash: string
+  flipGenesisHash: string | null
   gateway: SolanaGateway
   servesToken2022: boolean
   readonly sent: string[]
@@ -170,7 +171,11 @@ export async function startSolanaChain(): Promise<SolanaChain> {
   const node = (call: Call): Answer => {
     const [first, second] = call.params
     switch (call.method) {
-      case "getGenesisHash": return { result: state.genesisHash }
+      case "getGenesisHash": {
+        const result = state.genesisHash;
+        if (state.flipGenesisHash !== null) { state.genesisHash = state.flipGenesisHash; state.flipGenesisHash = null; }
+        return { result };
+      }
       case "getBalance": return { result: { context, value: Number(balance(String(first))) } }
       case "getLatestBlockhash": return { result: { context, value: { blockhash, lastValidBlockHeight: 150 } } }
       case "getFeeForMessage": return { result: { context, value: fee(first) } }
@@ -208,6 +213,7 @@ export async function startSolanaChain(): Promise<SolanaChain> {
   const state: SolanaChain = {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     genesisHash: fresh(),
+    flipGenesisHash: null,
     gateway: "pass",
     servesToken2022: true,
     sent: [],

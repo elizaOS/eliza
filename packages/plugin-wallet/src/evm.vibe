@@ -87,6 +87,15 @@ module node {
   }
 
   function account(network: WalletNetwork, rpc: Rpc, address: string, supportsSigning: boolean): ChainAccount {
+    const guard = async (): Promise<void> => {
+      if (!(await onChain(rpc, network.chainId))) throw new Error("Wallet RPC answered from a different EVM chain")
+    }
+    const guarded = async <A>(read: () => Promise<A>): Promise<A> => {
+      await guard()
+      const result = await read()
+      await guard()
+      return result
+    }
     return {
       family: "EvmWallet",
       chainId: network.chainId,
@@ -94,9 +103,9 @@ module node {
       supportsSigning,
       recipient: getAddress,
       token: getAddress,
-      nativeBalance: async () => quantity(await rpc("eth_getBalance", [address, "latest"]), "balance").toString(),
-      tokenFacts: (token) => tokenFacts(rpc, token),
-      tokenHoldings: async (listed) => {
+      nativeBalance: () => guarded(async () => quantity(await rpc("eth_getBalance", [address, "latest"]), "balance").toString()),
+      tokenFacts: (token) => guarded(() => tokenFacts(rpc, token)),
+      tokenHoldings: (listed) => guarded(async () => {
         const unique = [...new Set(listed.map(getAddress))]
         const rows = await Promise.all(unique.map(async (token): Promise<TokenHolding> => {
           const facts = await tokenFacts(rpc, token)
@@ -105,9 +114,9 @@ module node {
           return { ...facts, atomicUnits: held.toString() }
         }))
         return rows.filter((row) => row.atomicUnits !== "0")
-      },
-      quote: (transfer) => quote(rpc, address, transfer),
-      receipt: (operationRef) => receipt(rpc, operationRef),
+      }),
+      quote: (transfer) => guarded(() => quote(rpc, address, transfer)),
+      receipt: (operationRef) => guarded(() => receipt(rpc, operationRef)),
       close: () => {},
     }
   }
