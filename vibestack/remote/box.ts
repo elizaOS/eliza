@@ -189,6 +189,8 @@ class Session {
   /** The client's token for this job's fetches from origin, once it has sent one; kept in this process only. */
   originToken: string | null = null;
   private tokenAsked = false;
+  /** The ask in flight, shared by concurrent callers so none reads a still-null token. */
+  private tokenAsk: Promise<string | null> | null = null;
   private onToken: (token: string | null) => void = () => undefined;
   /** Resolves when the run is cancelled, for racing against waits. */
   readonly whenCancelled: Promise<void>;
@@ -298,15 +300,19 @@ class Session {
 
   /** Asks the client for a token to fetch origin with; null when it has none, or says nothing for TOKEN_WAIT_MS. */
   askToken(): Promise<string | null> {
+    if (this.tokenAsk) return this.tokenAsk;
     this.tokenAsked = true;
     const answered = new Promise<string | null>((resolve) => { this.onToken = resolve; });
     this.send({ t: "ask-token" });
-    return Promise.race([answered, this.whenCancelled.then(() => null), sleep(TOKEN_WAIT_MS).then(() => null)]);
+    this.tokenAsk = Promise.race([answered, this.whenCancelled.then(() => null), sleep(TOKEN_WAIT_MS).then(() => null)])
+      .finally(() => { this.tokenAsk = null; });
+    return this.tokenAsk;
   }
 
   /** The token for a fetch from origin, asking the linked client once when nobody has yet. */
   async tokenForOrigin(): Promise<string | null> {
-    if (!this.tokenAsked && this.linked) await this.askToken();
+    if (this.tokenAsk) await this.tokenAsk;
+    else if (!this.tokenAsked && this.linked) await this.askToken();
     return this.originToken;
   }
 
