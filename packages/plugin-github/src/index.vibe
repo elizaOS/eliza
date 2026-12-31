@@ -230,8 +230,10 @@ function notificationLink(item: Notification): string {
   if (parsed.hostname === "github.com") {
     const [owner, name, kind, id, extra] = parts
     if (owner === undefined || name === undefined || extra !== undefined) return ""
-    if ((kind === "issues" || kind === "pull") && id !== undefined && /^\d+$/.test(id)) return ` ${parsed.origin}/${owner}/${name}/${kind}/${id}`
-    if (kind === "commit" && id !== undefined && /^[A-Fa-f\d]{7,64}$/.test(id)) return ` ${parsed.origin}/${owner}/${name}/commit/${id}`
+    if (!/^[A-Za-z\d](?:[A-Za-z\d-]{0,38})$/.test(owner) || !/^[A-Za-z\d._-]{1,100}$/.test(name)) return ""
+    if ((kind === "issues" || kind === "pull") && id !== undefined && /^\d+$/.test(id)
+      && item.subject.type === (kind === "pull" ? "PullRequest" : "Issue")) return ` ${parsed.origin}/${owner}/${name}/${kind}/${id}`
+    if (kind === "commit" && item.subject.type === "Commit" && id !== undefined && /^[A-Fa-f\d]{7,64}$/.test(id)) return ` ${parsed.origin}/${owner}/${name}/commit/${id}`
   }
   return ""
 }
