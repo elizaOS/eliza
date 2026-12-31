@@ -335,7 +335,13 @@ module node {
     }
   }
 
-  function cosineSimilarity(left: readonly number[], right: readonly number[]): number {
+  const plainLetters: Readonly<Record<string, string>> = {
+    ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+  }
+
+  const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
+    function cosineSimilarity(left: readonly number[], right: readonly number[]): number {
     if (left.length === 0 || left.length !== right.length) return -1
     let dot = 0
     let normLeft = 0
@@ -1267,7 +1273,7 @@ module node {
         ],
       )
       const memberRooms = params.entityId === undefined ? undefined : new Set(await this.getRoomsForParticipants([params.entityId]))
-      const text = params.textContains?.trim().toLowerCase()
+      const text = params.textContains ? foldPlain(params.textContains.trim()) : undefined
       const ascending = params.orderDirection === "asc"
       let memories = this.filterVisible(res.rows).filter((memory) => {
         const recorded = memory.createdAt ?? 0
@@ -1280,7 +1286,7 @@ module node {
           && (memberRooms === undefined || memberRooms.has(memory.roomId))
           && (params.authorEntityIds === undefined || params.authorEntityIds.includes(memory.entityId))
           && !(params.excludeRoomIds?.includes(memory.roomId))
-          && (!text || memory.content.text?.toLowerCase().includes(text))
+          && (!text || (memory.content.text !== undefined && foldPlain(memory.content.text).includes(text)))
           && matchesFilter(memory.metadata as Record<string, unknown> | undefined, params.metadata)
       })
       if (params.accessContext) {
