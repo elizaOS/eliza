@@ -1,4 +1,10 @@
 // spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"; spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+}
+
+const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
 import { randomBytes, randomInt, randomUUID } from "node:crypto"
 import { Option, Schema } from "effect"
 import {
@@ -1153,11 +1159,11 @@ function httpChatMethods(ctx: HttpServiceCtx): Pick<
       })
     },
     search(text, chat, cursor, limit) {
-      const needle = text.toLowerCase()
+      const needle = foldPlain(text)
       const hits: SignalMessage[] = []
       for (const [chatId, rows] of state.messages.entries()) {
         if (chat !== "" && chatId !== chat) continue
-        for (const msg of rows) if (msg.deletedForMe !== true && msg.text.toLowerCase().includes(needle)) hits.push(msg)
+        for (const msg of rows) if (msg.deletedForMe !== true && foldPlain(msg.text).includes(needle)) hits.push(msg)
       }
       const page = paginateSlice(hits, cursor, limit)
       const matchedChats = [...new Set(page.items.map((m) => m.chat))].flatMap((id) => { const f = state.chats.get(id); return f === undefined ? [] : [f] })
