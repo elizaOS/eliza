@@ -562,6 +562,10 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
           [nanService.getConfig().maxBatchSteps, infiniteService.getConfig().maxBatchSteps],
           [16, 16],
         )
+        assert.deepStrictEqual(
+          [zeroService.getConfig().maxBatchSteps, negativeService.getConfig().maxBatchSteps, fractionalService.getConfig().maxBatchSteps],
+          [16, 16, 16],
+        )
       })
 
       const winRes = try promise(() => windowAction.handler(runtime, makeMessage("list windows"), {} as State, { parameters: { action: "list" } }))
