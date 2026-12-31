@@ -234,6 +234,12 @@ function computeAppDiff(previous: AppState, nextElements: readonly AppElement[],
   }
 }
 
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+}
+
+const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
 export class AppControlCoordinator {
   private readonly backend: AppControlBackend
   private readonly statesByApp = new Map<string, AppState>()
@@ -272,12 +278,13 @@ export class AppControlCoordinator {
   async resolveApp(query: string): Promise<AppDescriptor | undefined> {
     const apps = await this.listApps()
     const needle = query.trim().toLowerCase()
+    const plainNeedle = foldPlain(query.trim())
     return apps.find((a) =>
       a.appId.toLowerCase() === needle
-      || a.name.toLowerCase() === needle
+      || foldPlain(a.name) === plainNeedle
       || (a.bundleId !== undefined && a.bundleId.toLowerCase() === needle)
       || String(a.pid) === needle
-    ) ?? apps.find((a) => a.name.toLowerCase().includes(needle))
+    ) ?? apps.find((a) => foldPlain(a.name).includes(plainNeedle))
   }
 
   async getAppState(appQuery: string, options: { readonly disableDiff?: boolean } = {}): Promise<AppState> {
