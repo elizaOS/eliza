@@ -169,9 +169,25 @@ function senderToOpen(message: Memory): string | undefined {
   return !/\b(?:and|then|about|regarding|with|today|yesterday|on|last)\b/iu.test(sender) ? sender : undefined
 }
 
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", ẞ: "ss", æ: "ae", Æ: "ae", œ: "oe", Œ: "oe", ø: "o", Ø: "o",
+  đ: "d", Đ: "d", ł: "l", Ł: "l", þ: "th", Þ: "th", ð: "d", Ð: "d",
+}
+
+// A sender read by the plain spelling of their name: Latin combining
+// marks stripped and the Latin letters that do not decompose mapped to
+// the spelling people type without them (ß as ss, ø as o, æ as ae).
+function plainSpelling(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
+    .normalize("NFC")
+    .replace(/[ßẞæÆœŒøØđĐłŁþÞðÐ]/gu, (letter) => plainLetters[letter] ?? letter)
+}
+
 function senderMatches(message: GmailMessage, sender: string): boolean {
   if (sender.includes("@")) return message.fromEmail === sender.toLowerCase()
-  const words = (value: string) => " " + value.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim() + " "
+  const words = (value: string) => " " + plainSpelling(value).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim() + " "
   const name = words(sender)
   const display = (message.from.split("<")[0] ?? "").split("@")[0] ?? ""
   return words(display).includes(name) || words(message.fromEmail?.split("@")[0] ?? "").includes(name)
