@@ -1,6 +1,6 @@
 // spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted"
 import { assert, describe, it } from "@effect/vitest"
-import { listDeviceFiles } from "../src/index.vibe"
+import { listDeviceFiles, makeDeviceDirectory, readDeviceFile } from "../src/index.vibe"
 
 describe("native filesystem storage availability", () => {
   it.effect("reports unavailable storage as unavailable, not denied, without dispatching the operation", effect () => {
@@ -21,11 +21,24 @@ describe("native filesystem storage availability", () => {
     const reported = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, unavailable as never)
     const escaped = try listDeviceFiles({ rootPath: "/Documents", path: "/Secrets" }, unavailable as never)
     const refused = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, denied as never)
+    let dispatched = 0
+    const unavailableOps = {
+      storageState: async () => ({ status: "unavailable", access: "granted" }),
+      storageSelect: async () => { dispatched += 1; return { status: "selected" } },
+      storageCreateFolder: async () => { dispatched += 1; return { status: "ready", path: "/Documents/New" } },
+    }
+    const read = try readDeviceFile({ rootPath: "/Documents", path: "/Documents/note.txt" }, unavailableOps as never)
+    const mkdir = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "New" }, unavailableOps as never)
+    const mkdirReadOnly = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "New", writable: false }, unavailableOps as never)
     try Effect.try(() => {
       assert.strictEqual(offline.outcome, "FileUnavailable")
       assert.strictEqual(reported.outcome, "FileUnavailable")
       assert.strictEqual(escaped.outcome, "FileDenied")
       assert.strictEqual(refused.outcome, "FileDenied")
+      assert.strictEqual(read.outcome, "FileUnavailable")
+      assert.strictEqual(mkdir.outcome, "FileUnavailable")
+      assert.strictEqual(mkdirReadOnly.outcome, "FileDenied")
+      assert.strictEqual(dispatched, 0)
       assert.strictEqual(listed, 0)
     })
   })
