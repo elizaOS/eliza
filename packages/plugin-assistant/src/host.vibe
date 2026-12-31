@@ -236,7 +236,7 @@ function runtimePresenter(runtime: IAgentRuntime): Presenter.Shape {
   return {
     effect present({ taskId, kind, roomId, presentation, conversationOnly, opensChat }) {
       const issuedId = issuedPresentations.get(presentation)
-      if (issuedId === undefined) {
+      if (issuedId === undefined || issuedId.trim() === "") {
         throw new DeliveryFailed({ reason: "The reminder presentation was not issued for delivery", ending: "NothingSent" })
       }
       const authority = sharedReminderPresentationAuthority()
