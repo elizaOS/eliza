@@ -541,6 +541,18 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         config: { approvalMode: "full_control", maxBatchSteps: Number.POSITIVE_INFINITY, screenshotAfterAction: false },
         driver: makeFakeDriver(png, []),
       })
+      const zeroService = new ComputerUseService(undefined, {
+        config: { approvalMode: "full_control", maxBatchSteps: 0, screenshotAfterAction: false },
+        driver: makeFakeDriver(png, []),
+      })
+      const negativeService = new ComputerUseService(undefined, {
+        config: { approvalMode: "full_control", maxBatchSteps: -5, screenshotAfterAction: false },
+        driver: makeFakeDriver(png, []),
+      })
+      const fractionalService = new ComputerUseService(undefined, {
+        config: { approvalMode: "full_control", maxBatchSteps: 0.5, screenshotAfterAction: false },
+        driver: makeFakeDriver(png, []),
+      })
       try Effect.try(() => {
         assert.deepStrictEqual(
           [wideService.getConfig().maxBatchSteps, tooWide.success, tooWide.errorCode, fullBatch.success, fullBatch.stepsExecuted, wideLog.length],
