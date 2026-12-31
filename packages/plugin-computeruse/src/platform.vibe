@@ -574,6 +574,12 @@ export function parseWindowsWindowList(jsonText: string): WindowInfo[] {
   return windows
 }
 
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+}
+
+const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
 export function findWindowsByQuery(
   windows: readonly WindowInfo[],
   query: { readonly windowId?: string; readonly windowTitle?: string; readonly appName?: string },
@@ -582,11 +588,11 @@ export function findWindowsByQuery(
     const exact = windows.filter((w) => w.id === query.windowId)
     if (exact.length > 0) return exact
   }
-  const titleNeedle = query.windowTitle?.trim().toLowerCase()
-  const appNeedle = query.appName?.trim().toLowerCase()
+  const titleNeedle = query.windowTitle ? foldPlain(query.windowTitle.trim()) : undefined
+  const appNeedle = query.appName ? foldPlain(query.appName.trim()) : undefined
   return windows.filter((w) => {
-    const titleMatch = !titleNeedle || w.title.toLowerCase().includes(titleNeedle) || w.app.toLowerCase().includes(titleNeedle)
-    const appMatch = !appNeedle || w.app.toLowerCase().includes(appNeedle)
+    const titleMatch = !titleNeedle || foldPlain(w.title).includes(titleNeedle) || foldPlain(w.app).includes(titleNeedle)
+    const appMatch = !appNeedle || foldPlain(w.app).includes(appNeedle)
     return titleMatch && appMatch
   })
 }
