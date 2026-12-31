@@ -25,6 +25,12 @@ module node {
     migrations?: readonly Migration[]
   }
 
+  const plainLetters: Readonly<Record<string, string>> = {
+    ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+  }
+
+  const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
   function refuseUnkeepableText(serialized: string): void {
     for (let index = 0; index < serialized.length; index += 1) {
       if (serialized.charCodeAt(index) !== 0x5c) continue
@@ -218,8 +224,8 @@ module node {
 
     async getEntitiesByNames(input: Parameters<IDatabaseAdapter["getEntitiesByNames"]>[0]): Promise<Entity[]> {
       this.own(input.agentId)
-      const names = new Set(input.names.map((name) => name.toLowerCase()))
-      return (await this.values<Entity>("entities")).filter((entity) => entity.names.some((name) => names.has(name.toLowerCase())))
+      const names = new Set(input.names.map((name) => foldPlain(name)))
+      return (await this.values<Entity>("entities")).filter((entity) => entity.names.some((name) => names.has(foldPlain(name))))
     }
 
     private world(world: World): Write {
