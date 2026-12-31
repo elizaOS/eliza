@@ -132,6 +132,12 @@ export async function persistMeetingAudioWav(wav: Uint8Array, stateDirOverride?:
   return stored.url
 }
 
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+}
+
+const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
 export function formatBoundedTranscriptWindow(
   segments: readonly TranscriptSegment[],
   options: {
@@ -141,12 +147,12 @@ export function formatBoundedTranscriptWindow(
     readonly query?: string
   } = {},
 ): BoundedTranscriptWindowResult {
-  const query = options.query?.trim().toLowerCase() ?? ""
+  const query = foldPlain(options.query?.trim() ?? "")
   const filtered = query
     ? segments.filter(
         (seg) =>
-          seg.text.toLowerCase().includes(query) ||
-          (seg.speakerLabel ?? "").toLowerCase().includes(query),
+          foldPlain(seg.text).includes(query) ||
+          foldPlain(seg.speakerLabel ?? "").includes(query),
       )
     : [...segments]
   const reqOffset = typeof options.offset === "number" && Number.isSafeInteger(options.offset) ? options.offset : 0
