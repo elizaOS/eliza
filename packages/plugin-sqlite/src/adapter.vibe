@@ -4,6 +4,12 @@ module node {
   import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite"
   import * as Core from "@elizaos/core"
 
+  const plainLetters: Readonly<Record<string, string>> = {
+    ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+  }
+
+  const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
   export const SQLITE_CORE_SCHEMA_SQL = [
     "CREATE TABLE IF NOT EXISTS eliza_agents (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, data TEXT NOT NULL);",
     "CREATE TABLE IF NOT EXISTS eliza_entities (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, created_at INTEGER NOT NULL, data TEXT NOT NULL);",
@@ -769,7 +775,7 @@ module node {
       const sort = asc ? "ASC" : "DESC"
       const rows = this.openDb().prepare(`SELECT data FROM eliza_memories ${where} ORDER BY created_at ${sort}, id ${sort}`).all(...args)
       const allowedRooms = params.entityId !== undefined ? new Set(await this.getRoomsForParticipants([params.entityId])) : undefined
-      const queryLower = params.textContains?.trim().toLowerCase()
+      const queryLower = params.textContains ? foldPlain(params.textContains.trim()) : undefined
       const cursor = params.cursor
       const filtered = rows
         .map((r) => decodeJson<Core.Memory>(r.data))
@@ -783,7 +789,7 @@ module node {
           if (allowedRooms && !allowedRooms.has(mem.roomId)) return false
           if (params.authorEntityIds && !params.authorEntityIds.includes(mem.entityId)) return false
           if (params.excludeRoomIds?.includes(mem.roomId)) return false
-          if (queryLower && !(mem.content.text?.toLowerCase().includes(queryLower))) return false
+          if (queryLower && !(mem.content.text !== undefined && foldPlain(mem.content.text).includes(queryLower))) return false
           return objectMatches(mem.metadata as Record<string, unknown> | undefined, params.metadata)
         })
       const visible = this.applyReadAccess(filtered, params.tableName, params.accessContext)
