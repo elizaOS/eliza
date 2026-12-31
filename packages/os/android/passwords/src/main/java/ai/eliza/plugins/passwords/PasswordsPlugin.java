@@ -176,16 +176,21 @@ public class PasswordsPlugin extends Plugin {
     } catch (Exception failure) { fail(call, failure); }
   }
 
-  private static JSObject cardSummary(JSONObject card) throws Exception {
+  /** An explicit JSON null optional field is missing like an absent one, not the word "null". */
+  static String field(JSONObject card, String key, String fallback) {
+    return card.isNull(key) ? fallback : card.optString(key, fallback);
+  }
+
+  static JSObject cardSummary(JSONObject card) throws Exception {
     JSObject item = new JSObject();
     item.put("id", card.getString("id"));
     item.put("label", card.getString("label"));
-    item.put("brand", card.optString("brand", "other"));
+    item.put("brand", field(card, "brand", "other"));
     item.put("last4", card.getString("last4"));
-    item.put("cardholderName", card.optString("cardholderName", ""));
+    item.put("cardholderName", field(card, "cardholderName", ""));
     item.put("expiryMonth", card.getInt("expiryMonth"));
     item.put("expiryYear", card.getInt("expiryYear"));
-    item.put("billingZip", card.optString("billingZip", ""));
+    item.put("billingZip", field(card, "billingZip", ""));
     item.put("updatedAt", card.optLong("updatedAt", 0));
     item.put("revision", card.optLong("revision", 0));
     return item;
