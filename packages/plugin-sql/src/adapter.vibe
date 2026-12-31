@@ -335,6 +335,23 @@ module node {
     }
   }
 
+  const plainLetters: Readonly<Record<string, string>> = {
+    ß: "ss", ẞ: "ss", æ: "ae", Æ: "ae", œ: "oe", Œ: "oe", ø: "o", Ø: "o",
+    đ: "d", Đ: "d", ł: "l", Ł: "l", þ: "th", Þ: "th", ð: "d", Ð: "d",
+  }
+
+  // An entity read by the plain spelling of its name: Latin combining
+  // marks stripped and the Latin letters that do not decompose mapped to
+  // the spelling people type without them (ß as ss, ø as o, æ as ae).
+  function plainSpelling(value: string): string {
+    return value
+      .normalize("NFKD")
+      .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
+      .normalize("NFC")
+      .replace(/[ßẞæÆœŒøØđĐłŁþÞðÐ]/gu, (letter) => plainLetters[letter] ?? letter)
+      .toLowerCase()
+  }
+
   function cosineSimilarity(left: readonly number[], right: readonly number[]): number {
     if (left.length === 0 || left.length !== right.length) return -1
     let dot = 0
@@ -683,15 +700,15 @@ module node {
 
     async searchEntitiesByName(params: { query: string; agentId: UUID; limit?: number }): Promise<Entity[]> {
       this.own(params.agentId)
-      const q = params.query.trim().toLowerCase()
-      const matched = (await this.listScopedEntities()).filter((e) => e.names.some((n) => n.toLowerCase().includes(q)))
+      const q = plainSpelling(params.query.trim())
+      const matched = (await this.listScopedEntities()).filter((e) => e.names.some((n) => plainSpelling(n).includes(q)))
       return params.limit === undefined ? matched : matched.slice(0, params.limit)
     }
 
     async getEntitiesByNames(params: { names: string[]; agentId: UUID }): Promise<Entity[]> {
       this.own(params.agentId)
-      const wanted = new Set(params.names.map((n) => n.toLowerCase()))
-      return (await this.listScopedEntities()).filter((e) => e.names.some((n) => wanted.has(n.toLowerCase())))
+      const wanted = new Set(params.names.map((n) => plainSpelling(n)))
+      return (await this.listScopedEntities()).filter((e) => e.names.some((n) => wanted.has(plainSpelling(n))))
     }
 
     async queryEntities(params: Parameters<IDatabaseAdapter["queryEntities"]>[0]): Promise<Entity[]> {
