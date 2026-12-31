@@ -117,6 +117,14 @@ function validatePositiveLimit(value: number | undefined, fallback: number, fiel
   return { ok: true, value }
 }
 
+function normalizeZoomMeetingId(raw: string): string {
+  const trimmed = raw.trim()
+  // Zoom shows numeric meeting IDs grouped with spaces (e.g. "123 456 789");
+  // the API only knows the bare digits. UUIDs keep their exact spelling.
+  const digits = trimmed.replace(/[\s-]+/g, "")
+  return /^[\d\s-]+$/.test(trimmed) && /^\d+$/.test(digits) ? digits : trimmed
+}
+
 function encodeZoomMeetingId(meetingId: string): string {
   const once = encodeURIComponent(meetingId)
   return meetingId.startsWith("/") || meetingId.includes("//") ? encodeURIComponent(once) : once
@@ -131,7 +139,7 @@ function resolveZoomToken(raw: string | Redacted.Redacted<SecretZoomToken>): Red
 }
 
 export async function importZoomCloudMeeting(input: ZoomCloudImportInput): Promise<ZoomCloudImportResult> {
-  const meetingId = input.meetingId.trim()
+  const meetingId = normalizeZoomMeetingId(input.meetingId)
   const accessToken = resolveZoomToken(input.accessToken)
   if (!meetingId || !accessToken) {
     throw new ZoomCloudImportError("invalid_request", "Zoom meetingId and accessToken are required.", 400)
