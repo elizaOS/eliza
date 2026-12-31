@@ -354,6 +354,28 @@ it.effect("REMINDERS_MANAGE refuses an unknown list on create and toggles only t
   }))
 })
 
+it.effect("Finds a reminder by the plain spelling of its title", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const action = remindersAction(phone.book)
+  const said = try tryPromise(async () => {
+    const run = async (parameters: Record<string, string>) => (await action.handler(runtime, message(), undefined, { parameters })) ?? { success: false }
+    await run({ op: "create", title: "Call Søren about Straße" })
+    await run({ op: "create", title: "Other" })
+    const byName = await run({ op: "query", query: "soren" })
+    const byStreet = await run({ op: "query", query: "strasse" })
+    return {
+      byName: ((byName.data as { readonly items: readonly ReminderItem[] }).items).map((entry) => entry.title),
+      byStreet: ((byStreet.data as { readonly items: readonly ReminderItem[] }).items).map((entry) => entry.title),
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    byName: ["Call Søren about Straße"],
+    byStreet: ["Call Søren about Straße"],
+  }))
+})
+
 it.effect("Import saved reminder lists into the agent (spec/reminders/lists.md, \"The saved document is imported once, exactly, and never over the current lists\")", () => effect {
   const earlier: RemindersSnapshot = {
     version: 7, updatedAtMs: start, deletedAgentTaskIds: [],
