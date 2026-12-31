@@ -25,7 +25,13 @@ module node {
     migrations?: readonly Migration[]
   }
 
-  function refuseUnkeepableText(serialized: string): void {
+  const plainLetters: Readonly<Record<string, string>> = {
+    ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+  }
+
+  const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
+    function refuseUnkeepableText(serialized: string): void {
     for (let index = 0; index < serialized.length; index += 1) {
       if (serialized.charCodeAt(index) !== 0x5c) continue
       if (serialized.charCodeAt(index + 1) !== 0x75) {
@@ -403,7 +409,7 @@ module node {
         tableName: input.tableName,
       })
       const memberRooms = input.entityId === undefined ? undefined : new Set(await this.getRoomsForParticipants([input.entityId]))
-      const text = input.textContains?.trim().toLowerCase()
+      const text = input.textContains ? foldPlain(input.textContains.trim()) : undefined
       const ascending = input.orderDirection === "asc"
       const selected = rows.filter((memory) => {
         const recorded = memory.createdAt ?? 0
@@ -418,7 +424,7 @@ module node {
           && (!input.unique || memory.unique === true)
           && (input.start === undefined || recorded >= input.start)
           && (input.end === undefined || recorded <= input.end)
-          && (!text || memory.content.text?.toLowerCase().includes(text))
+          && (!text || (memory.content.text !== undefined && foldPlain(memory.content.text).includes(text)))
           && Object.entries(input.metadata ?? {}).every(([key, value]) =>
             JSON.stringify(Reflect.get(memory.metadata ?? {}, key)) === JSON.stringify(value))
       })
