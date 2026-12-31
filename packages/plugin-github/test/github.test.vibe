@@ -560,6 +560,12 @@ describe(`List pull requests and triage notifications under the selected account
         { id: "1", reason: "mention", subject: { title: "Private review", type: "PullRequest", url: "https://api.github.com/repos/octo/private/pulls/7" }, repository: { full_name: "octo/private" }, updated_at: "2026-12-04T12:00:00Z" },
         { id: "2", reason: "comment", subject: { title: "Broken build", type: "Issue", url: "https://api.github.com/repos/octo/projects/issues/9" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" },
         { id: "3", reason: "subscribed", subject: { title: "No destination", type: "Release", url: null }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" },
+        { id: "4", reason: "subscribed", subject: { title: "Landed fix", type: "Commit", url: "https://api.github.com/repos/octo/projects/commits/abc1234" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" },
+        { id: "5", reason: "mention", subject: { title: "Mismatched kind", type: "PullRequest", url: "https://api.github.com/repos/octo/projects/issues/11" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" },
+        { id: "6", reason: "mention", subject: { title: "Credentialed", type: "Issue", url: "https://user:secret@github.com/octo/projects/issues/12" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" },
+        { id: "7", reason: "mention", subject: { title: "Ported", type: "Issue", url: "https://github.com:8443/octo/projects/issues/13" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" },
+        { id: "8", reason: "mention", subject: { title: "Hostile host", type: "Issue", url: "https://github.com.evil.example/octo/projects/issues/14" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" },
+        { id: "9", reason: "mention", subject: { title: "Encoded owner", type: "Issue", url: "https://github.com/octo%2Fevil/projects/issues/15" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" },
       ],
     }))
     const runtime = try ownerRuntime()
