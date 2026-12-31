@@ -147,9 +147,15 @@ function automationListed(row: AutomationRow, zone: string): ListedRow {
   return { kind: row.kind, label: row.label, id: row.id, name: row.name, on: row.on, schedule: row.schedule, detail: ran }
 }
 
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+}
+
+const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
 function matchesWords(name: string, query: string): boolean {
-  const terms = query.toLowerCase().split(/\s+/).filter((term) => term !== "")
-  return terms.some((term) => name.toLowerCase().includes(term))
+  const terms = foldPlain(query).split(/\s+/).filter((term) => term !== "")
+  return terms.some((term) => foldPlain(name).includes(term))
 }
 
 function contextRows(others: OtherAutomations): OtherAutomations {
