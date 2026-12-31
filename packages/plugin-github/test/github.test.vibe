@@ -572,7 +572,7 @@ describe(`List pull requests and triage notifications under the selected account
     const result = try run(runtime, turn("00000000-0000-4000-8000-000000000031", "triage my notifications"), { parameters: { action: "notification_triage" } }, api.layer)
     try Effect.try(() => assert.deepStrictEqual(outcome(result), {
       success: true,
-      text: "- octo/private: Private review (mention) https://github.com/octo/private/pull/7\n- octo/projects: Broken build (comment) https://github.com/octo/projects/issues/9\n- octo/projects: No destination (subscribed)",
+      text: "- octo/private: Private review (mention) https://github.com/octo/private/pull/7\n- octo/projects: Broken build (comment) https://github.com/octo/projects/issues/9\n- octo/projects: No destination (subscribed)\n- octo/projects: Landed fix (subscribed) https://github.com/octo/projects/commit/abc1234\n- octo/projects: Mismatched kind (mention)\n- octo/projects: Credentialed (mention)\n- octo/projects: Ported (mention)\n- octo/projects: Hostile host (mention)\n- octo/projects: Encoded owner (mention)",
     }))
   })
 })
