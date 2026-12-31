@@ -259,7 +259,7 @@ it.effect(`Patch a component array element by index instead of replacing the arr
       sourceEntityId: ENTITY_1,
       type: "profile",
       createdAt: 1000,
-      data: { tags: ["eng", "math"], counts: [1, 2], rows: [{ name: "a" }], countsById: { "2": 10 } },
+      data: { tags: ["eng", "math"], counts: [1, 2], rows: [{ name: "a" }], countsById: { "2": 10 }, a: "scalar", queue: [{ name: "first" }, { name: "second" }] },
     }])
     await adapter.patchComponents([{
       componentId: COMP_1,
@@ -274,10 +274,13 @@ it.effect(`Patch a component array element by index instead of replacing the arr
         { op: "increment", path: "countsById.2", value: 5 },
         { op: "set", path: "__proto__.polluted", value: true },
         { op: "set", path: "countsById.constructor.prototype.polluted", value: true },
+        { op: "set", path: "a.0.b.5.c", value: "sparse" },
+        { op: "remove", path: "queue.0" },
+        { op: "set", path: "queue.0.name", value: "promoted" },
       ],
     }])
     const [comp] = await adapter.getComponentsByIds([COMP_1])
-    assert.deepStrictEqual(comp?.data, { tags: ["sql"], counts: [1, 5], rows: [{ name: "b" }], countsById: { "2": 15 } })
+    assert.deepStrictEqual(comp?.data, { tags: ["sql"], counts: [1, 5], rows: [{ name: "b" }], countsById: { "2": 15 }, a: "scalar", queue: [{ name: "promoted" }] })
     assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
   }), orDie(tryPromise(() => adapter.close())))
 })
