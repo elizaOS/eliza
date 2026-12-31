@@ -574,6 +574,17 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         const mediaFiles = try Effect.try(() => listMediaFiles(stateDir))
         try Effect.try(() => assert.strictEqual(mediaFiles.length, 2))
 
+        const importedGroupedId = try Effect.tryPromise(() =>
+          importZoomCloudMeeting({
+            meetingId: "123 456 789",
+            accessToken: "tok-secret-123",
+            apiBaseUrl: server.baseUrl,
+            fetchImpl: loopbackFetch,
+            stateDir,
+          }),
+        )
+        try Effect.try(() => assert.strictEqual(importedGroupedId.artifact.transcriptSpans.length, 2))
+
         const { runtime: zoomRuntime } = try makeRuntime({ ELIZA_ZOOM_ACCESS_TOKEN: "tok-secret-from-runtime" })
         const zoomService = new MeetingService(zoomRuntime, {
           adapters: new Map(),
