@@ -130,6 +130,9 @@ describe(`Network calendar dates (spec/network/index.md, "A stated weekday or da
       ["I'm away from Tuesday until Friday next week", "2026-10-20", "2026-10-23"], ["I'm away from Tuesday until Friday", "2026-10-13", "2026-10-16"],
     ])
     try equal(stated("I'm away from next week Tuesday until Friday", "2026-10-14"), ["I'm away from next week Tuesday until Friday", "2026-10-20", "2026-10-23"])
+    try equal(stated("I'm away from Tuesday to Friday", monday), ["I'm away from Tuesday to Friday", "2026-10-13", "2026-10-16"])
+    try equal(stated("I'm away from the 14th to the 20th", monday), ["I'm away from the 14th to the 20th", "2026-10-14", "2026-10-20"])
+    try equal(stated("I need to Friday to decide", monday), ["I need to Friday to decide", null, null])
   })
 
   it.effect(`A day of the month that falls today keeps today, a passed one or one the month lacks moves to the next month that has it, a named month is its next occurrence, a day that month lacks states no date, and a range starting on it starts today (spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar"; spec/network/index.md, "Availability uses the member's own evidence and calendar window")`, effect () => {
