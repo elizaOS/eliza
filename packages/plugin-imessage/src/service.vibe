@@ -343,11 +343,17 @@ function statusMetadata(status: IMessageServiceStatus): Record<string, string | 
   }
 }
 
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", ẞ: "ss", æ: "ae", Æ: "ae", œ: "oe", Œ: "oe", ø: "o", Ø: "o",
+  đ: "d", Đ: "d", ł: "l", Ł: "l", þ: "th", Þ: "th", ð: "d", Ð: "d",
+}
+
 function normalizedSearchText(value: string | undefined): string {
   return (value ?? "")
     .normalize("NFKD")
     .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
     .normalize("NFC")
+    .replace(/[ßẞæÆœŒøØđĐłŁþÞðÐ]/gu, (letter) => plainLetters[letter] ?? letter)
     .toLowerCase()
     .replace(/[^\p{L}\p{M}\p{N}@+._-]+/gu, " ")
     .trim()
@@ -382,11 +388,14 @@ function compareNewestFirst(left: Memory, right: Memory): number {
 }
 
 function filterMemoriesByQuery(memories: readonly Memory[], query: string, limit?: number): Memory[] {
-  const normalized = query.trim().toLowerCase()
-  const matches = normalized
+  const normalized = normalizedSearchText(query)
+  const literal = query.trim().toLowerCase()
+  const matches = literal
     ? memories.filter((memory) => {
         const text = typeof memory.content.text === "string" ? memory.content.text : ""
-        return text.toLowerCase().includes(normalized)
+        return normalized
+          ? normalizedSearchText(text).includes(normalized)
+          : text.toLowerCase().includes(literal)
       })
     : [...memories]
   return limit === undefined ? matches : matches.slice(0, limit)
