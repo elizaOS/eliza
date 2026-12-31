@@ -1,15 +1,26 @@
 {
-  "id": "julie-security",
-  "name": "Julie Security",
-  "description": "Julie Security Network pre-swap honeypot/quarantine gate for elizaOS agents: audit a token contract (PROCEED/WARN/BLOCK) before trading. 10 free checks/day, then $0.01 via x402. No autopay, no private keys, fails closed.",
-  "npmName": "plugin-julie-security",
-  "version": "1.0.0",
-  "homepage": "https://juliesecuritynetwork.com",
-  "repository": "https://github.com/demetriusrjames-png/plugin-julie-security",
-  "source": "store",
-  "kind": "plugin",
-  "subtype": "plugin",
-  "group": "blockchain",
-  "icon": "ShieldCheck",
-  "tags": ["security", "honeypot", "rug-check", "token-safety", "x402", "base", "solana"]
+	"id": "julie-security",
+	"name": "Julie Security",
+	"description": "Julie Security Network pre-swap honeypot/quarantine gate for elizaOS agents: audit any token or wallet before a swap/transfer, with autonomous x402 Base USDC payment.",
+	"npmName": "plugin-julie-security",
+	"version": "1.0.0",
+	"source": "store",
+	"tags": ["security", "honeypot", "rug-check", "token-safety", "x402", "base", "solana"],
+	"config": {},
+	"render": {
+		"visible": true,
+		"pinTo": [],
+		"style": "card",
+		"icon": "ShieldCheck",
+		"group": "blockchain",
+		"groupOrder": 4,
+		"actions": ["enable"]
+	},
+	"resources": {
+		"homepage": "https://juliesecuritynetwork.com",
+		"repository": "https://github.com/demetriusrjames-png/plugin-julie-security"
+	},
+	"dependsOn": [],
+	"kind": "plugin",
+	"subtype": "blockchain"
 }
