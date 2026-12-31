@@ -245,6 +245,24 @@ const peerKey = /^(?:user|chat|channel):[1-9][0-9]{0,15}$/
 const addressed = /^(?:@[A-Za-z][A-Za-z0-9_]{3,31}|\+?[0-9][0-9 ()-]{4,22})$/
 const bareUsername = /^[A-Za-z][A-Za-z0-9_]{3,31}$/
 
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", ẞ: "ss", æ: "ae", Æ: "ae", œ: "oe", Œ: "oe", ø: "o", Ø: "o",
+  đ: "d", Đ: "d", ł: "l", Ł: "l", þ: "th", Þ: "th", ð: "d", Ð: "d",
+}
+
+// A chat title read by the plain spelling of its words: Latin combining
+// marks stripped and the Latin letters that do not decompose mapped to
+// the spelling people type without them (ß as ss, ø as o, æ as ae).
+function plainSpelling(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
+    .normalize("NFC")
+    .replace(/[ßẞæÆœŒøØđĐłŁþÞðÐ]/gu, (letter) => plainLetters[letter] ?? letter)
+    .toLowerCase()
+    .trim()
+}
+
 export type Found = { readonly kind: "found"; readonly chat: TelegramChat | { readonly chat: string; readonly title: string; readonly canPost: boolean } } | { readonly kind: "none" } | { readonly kind: "several"; readonly titles: readonly string[] }
 
 export effect function findChat(account: TelegramAccount, name: string): Found!TelegramAccountRefused {
@@ -259,7 +277,8 @@ export effect function findChat(account: TelegramAccount, name: string): Found!T
   const asked = query.toLowerCase()
   const pages = try Effect.forEach(["all", "archived"] as const, (filter) => account.chats({ filter, folderId: 0, query, cursor: "", limit: 20 }))
   const chats = pages.flatMap((page) => page.chats)
-  const exact = chats.filter((chat) => chat.title.toLowerCase() === asked || chat.username?.toLowerCase() === asked)
+  const plain = plainSpelling(query)
+  const exact = chats.filter((chat) => plainSpelling(chat.title) === plain || chat.username?.toLowerCase() === asked)
   if (exact.length === 1) return { kind: "found", chat: exact[0] }
   if (exact.length > 1) return { kind: "several", titles: exact.map((chat) => chat.title) }
   if (chats.length === 1) return { kind: "found", chat: chats[0] }
