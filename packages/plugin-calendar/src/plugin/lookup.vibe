@@ -6,7 +6,12 @@ const unasked = new Set(["a", "an", "the", "my", "our", "your", "his", "her", "t
   "was", "what", "what's", "whats", "when", "where", "which", "any", "event", "events", "calendar"])
 const denseScript = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
 const folded = (text: string) => text.normalize("NFKC").toLowerCase().trim()
-const latinFolded = (text: string) => text.normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().trim()
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", ẞ: "ss", æ: "ae", Æ: "ae", œ: "oe", Œ: "oe", ø: "o", Ø: "o",
+  đ: "d", Đ: "d", ł: "l", Ł: "l", þ: "th", Þ: "th", ð: "d", Ð: "d",
+}
+const latinFolded = (text: string) => text.normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC")
+  .replace(/[ßẞæÆœŒøØđĐłŁþÞðÐ]/gu, (letter) => plainLetters[letter] ?? letter).toLowerCase().trim()
 const words = (text: string, norm: (s: string) => string) => norm(text).split(/[^\p{L}\p{N}'’]+/u).map((word) => word.replace(/^['’]+|['’]+$/gu, "")).filter((word) => word !== "")
 
 function forms(word: string): readonly string[] {
