@@ -543,6 +543,15 @@ function hasThreadCreator(
   return typeof value === "object" && value !== null && "create" in value && typeof value.create === "function"
 }
 
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", ẞ: "ss", æ: "ae", Æ: "ae", œ: "oe", Œ: "oe", ø: "o", Ø: "o",
+  đ: "d", Đ: "d", ł: "l", Ł: "l", þ: "th", Þ: "th", ð: "d", Ð: "d",
+}
+const foldedSearch = (text: string) => text.normalize("NFKD")
+  .replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC")
+  .replace(/[ßẞæÆœŒøØđĐłŁþÞðÐ]/gu, (letter) => plainLetters[letter] ?? letter)
+  .toLowerCase()
+
 export class DiscordSessionController {
   private readonly states = new Map<string, DiscordSession>()
 
@@ -967,11 +976,11 @@ export class DiscordService extends Service {
     readonly limit?: number
     readonly accountId?: string
   }): Promise<DiscordChannelMessageSnapshot[]> {
-    const q = params.query.trim().toLowerCase()
+    const q = foldedSearch(params.query.trim())
     if (!q) return []
     const recent = await this.fetchConnectorMessages({ channelId: params.channelId, limit: 50, accountId: params.accountId })
     const cap = Math.max(1, Math.min(params.limit ?? 10, 25))
-    return recent.filter((m) => m.content.toLowerCase().includes(q)).slice(-cap)
+    return recent.filter((m) => foldedSearch(m.content).includes(q)).slice(-cap)
   }
 
   private async fetchChannelMessage(channelId: string, messageId: string, accountId?: string): Promise<Message | null> {

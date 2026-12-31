@@ -334,6 +334,21 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     })
   })
 
+  it.effect("Finds a Discord message by the plain spelling of its text", () => effect {
+    const runtime = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const svc = new DiscordService(runtime)
+    svc.fetchConnectorMessages = async () => [
+      { id: "msg-1", channelId: "800000000000000001", authorId: "111111111111111111", authorName: "Søren", content: "Søren in der Straße", createdTimestamp: 1, attachments: [] },
+      { id: "msg-2", channelId: "800000000000000001", authorId: "222222222222222222", authorName: "Bob", content: "unrelated", createdTimestamp: 2, attachments: [] },
+    ]
+    const byName = try promise(() => svc.searchConnectorMessages({ channelId: "800000000000000001", query: "soren" }))
+    const byStreet = try promise(() => svc.searchConnectorMessages({ channelId: "800000000000000001", query: "strasse" }))
+    try Effect.try(() => {
+      assert.deepStrictEqual(byName.map((m) => m.id), ["msg-1"])
+      assert.deepStrictEqual(byStreet.map((m) => m.id), ["msg-1"])
+    })
+  })
+
   it.effect("Clips a search-result hit at 180 chars without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
     const astralHit = "x".repeat(179) + "\u{1F600}"
     const searchSvc = {
