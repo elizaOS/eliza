@@ -164,13 +164,19 @@ export function paginateSlice<T>(items: readonly T[], cursor: string, limit: num
   }
 }
 
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+}
+
+const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
 export function filterChatsPage(
   all: readonly SignalChat[],
   query: { readonly filter: string; readonly query: string; readonly cursor?: string; readonly limit: number },
 ): { readonly chats: readonly SignalChat[]; readonly cursor: string; readonly found: number; readonly unread: number; readonly requests: number; readonly now: number } {
-  const needle = query.query.trim().toLowerCase()
+  const needle = foldPlain(query.query.trim())
   const filtered = all.filter((c) => {
-    if (needle !== "" && !c.title.toLowerCase().includes(needle) && !c.chat.toLowerCase().includes(needle)) return false
+    if (needle !== "" && !foldPlain(c.title).includes(needle) && !foldPlain(c.chat).includes(needle)) return false
     if (query.filter === "unread") return c.unread > 0 && !c.archived
     if (query.filter === "direct") return c.kind === "DirectChat" && !c.archived && c.requestState === "Accepted"
     if (query.filter === "groups") return c.kind === "GroupV2" && !c.archived
