@@ -220,8 +220,21 @@ export function appKey(app: LaunchTarget): string {
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true })
 
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", ẞ: "ss", æ: "ae", Æ: "ae", œ: "oe", Œ: "oe", ø: "o", Ø: "o",
+  đ: "d", Đ: "d", ł: "l", Ł: "l", þ: "th", Þ: "th", ð: "d", Ð: "d",
+}
+
+// A launcher search by the plain spelling of an app name: combining marks
+// stripped and the Latin letters that do not decompose mapped to the
+// spelling people type without them (ß as ss, ø as o, æ as ae).
 function fold(value: string): string {
-  return value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase()
+  return value
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .normalize("NFC")
+    .replace(/[ßẞæÆœŒøØđĐłŁþÞðÐ]/gu, (letter) => plainLetters[letter] ?? letter)
+    .toLocaleLowerCase()
 }
 
 export function filterLauncherApps(apps: readonly InstalledApp[], query: string): InstalledApp[] {
