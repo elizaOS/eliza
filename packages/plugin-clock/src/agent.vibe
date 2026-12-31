@@ -8,6 +8,12 @@ import { clockWorld } from "../gen/clock__world.effect.vibe"
 import type { MaybeFlag, MaybeInt, MaybeText, MaybeTexts } from "../gen/core__actionInput.effect.vibe"
 import type { ClockKeeper } from "./keeper.vibe"
 
+const plainLetters: Readonly<Record<string, string>> = {
+  ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+}
+
+const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
 export const clockAlarmActionName = "CLOCK_ALARM"
 export const clockTimerActionName = "CLOCK_TIMER"
 export const clockWorldActionName = "CLOCK_WORLD"
@@ -89,12 +95,13 @@ function alarmTarget(alarms: readonly Alarm[], target: AlarmTarget, op: AlarmOp)
   const id = givenInt(target.id)
   if (id !== undefined) return alarms.find((alarm) => alarm.id === id)
   if (op === "update") return alarms.length === 1 ? alarms[0] : undefined
-  const label = givenText(target.label)?.toLowerCase()
+  const rawLabel = givenText(target.label)
+  const label = rawLabel === undefined ? undefined : foldPlain(rawLabel)
   const hour = givenInt(target.hour)
   const minute = givenInt(target.minute)
   if (hour === undefined && minute !== undefined) return undefined
   if (label !== undefined || hour !== undefined) {
-    const named = alarms.filter((alarm) => (label === undefined || alarm.label.toLowerCase() === label)
+    const named = alarms.filter((alarm) => (label === undefined || foldPlain(alarm.label) === label)
       && (hour === undefined || (alarm.hour === hour && alarm.minute === (minute ?? 0))))
     return named.length === 1 ? named[0] : undefined
   }
@@ -115,9 +122,10 @@ type TimerOp = "pause" | "resume" | "add_time" | "reset" | "cancel" | "dismiss"
 function timerTarget(timers: readonly Timer[], target: TimerTarget, op: TimerOp): Timer | undefined {
   const id = givenInt(target.id)
   if (id !== undefined) return timers.find((timer) => timer.id === id)
-  const label = givenText(target.label)?.toLowerCase()
+  const rawLabel = givenText(target.label)
+  const label = rawLabel === undefined ? undefined : foldPlain(rawLabel)
   if (label !== undefined) {
-    const named = timers.filter((timer) => live(timer) && timer.label.toLowerCase() === label)
+    const named = timers.filter((timer) => live(timer) && foldPlain(timer.label) === label)
     return named.length === 1 ? named[0] : undefined
   }
   const ringing = timers.filter((timer) => timer.status === "Ringing")
