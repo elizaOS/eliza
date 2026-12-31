@@ -337,12 +337,14 @@ module node {
         await ask("Make it selfie view", "camera", { role: "option", label: "Switch to front camera" }),
         await ask("Type coffee into the search field", "maps", searchMaps, "coffee", { controls: [searchMaps, { role: "field", label: "Search history" }], truncated: false }),
         await ask(typeInChat, "signal", chatSearch, "Tokyo into the Search messages"),
-        await ask(typeInChat, "signal", chatSearch, "Tokyo", { controls: [chatSearch, { role: "field", label: "Chat" }], truncated: false }),
-        await ask(typeInChat, "signal", chatSearch, "Tokyo", { controls: [chatSearch], truncated: true }),
-        await ask(typeInChat, "signal", { role: "field", label: "Chat field" }, "Tokyo into the Search messages", {
+        await ask("Type Paris into the Search messages in chat field", "signal", chatSearch, "Paris", {
+          controls: [chatSearch, { role: "field", label: "Chat" }], truncated: false,
+        }),
+        await ask("Type Rome into the Search messages in chat field", "signal", chatSearch, "Rome", { controls: [chatSearch], truncated: true }),
+        await ask("Type Osaka into the Search messages in chat field", "signal", { role: "field", label: "Chat field" }, "Osaka into the Search messages", {
           controls: [chatSearch, { role: "field", label: "Chat field" }], truncated: true,
         }),
-        await ask("Type Tokyo! into Search messages in chat", "signal", chatSearch, "Tokyo"),
+        await ask("Type London! into Search messages in chat", "signal", chatSearch, "London"),
         await ask("Type Private draft into the Body field in the Title field.", "notes", { role: "field", label: "Title" }, "Private draft into the Body field"),
       ],
       pressNotHandedBack: offered(cloud, 1).description.includes("When the owner says to tap, press, open, show, select or switch to a control the screen description lists, a tab included, propose screen_press of it, even when no other operation does that work: a press does only what its control does on the phone, such as opening an editor or going back; the phone decides whether it needs review."),
@@ -1082,7 +1084,7 @@ it.live(`Use the screen only as the owner asked (spec/agent/deviceActions/operat
       'screen_fill of "Search messages in chat" with "Tokyo"', 'screen_fill of "Search messages in chat" with "Meet in Rome!"',
       'screen_fill of "Search cities" with "hotels in Tokyo"', 'screen_fill of "Search messages in chat" with "Tokyo!"',
       'screen_press of "Zoom 2x"', 'screen_press of "Delete event"', 'screen_press of "Lap"', 'screen_press of "This phone"', 'screen_fill of "Search" with "Paris"',
-      'screen_fill of "Search messages in chat" with "Tokyo"', 'screen_fill of "Search messages in chat" with "Tokyo!"',
+      'screen_fill of "Search messages in chat" with "Tokyo"', 'screen_fill of "Search messages in chat" with "London!"',
     ],
     inbox: {
       literals: [["direct"], ["direct"], ["direct"], ["direct"], ["direct"]],
