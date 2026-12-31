@@ -159,13 +159,15 @@ function commandFill(command: string, screen: ScreenDescription) {
       const quoted = quotedValue(words)
       if (!words || (quoted === undefined && /^["“]/u.test(words))) return []
       const field = phraseOf(typing.slice(split.index + split[1].length))
-      return field ? [{ field, value: quoted ?? unpunctuated(words) }] : []
+      return field ? [{ field, value: quoted ?? words, quoted: quoted !== undefined }] : []
     })
     if (splits.length <= 1) return splits[0]
     const labels = new Set(screen.controls.map(({ label }) => normalized(label)))
     const matches = splits.filter(({ field }) => [field, bareOf(field)].some((name) =>
-      labels.has(name) || (!screen.truncated && labels.has(name.replace(fillRoleNoun, "")))))
-    return matches.length === 1 ? matches[0] : undefined
+      labels.has(name) || labels.has(name.replace(fillRoleNoun, ""))))
+    const target = matches[0] ?? splits.at(-1)
+    if (matches.length > 1 || !target || (!target.quoted && / into | field (?:in|on) /iu.test(target.value))) return undefined
+    return target
   }
   for (const shape of fillShapes) {
     const parts = shape.exec(command)
