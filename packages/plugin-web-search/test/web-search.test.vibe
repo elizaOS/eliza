@@ -425,6 +425,8 @@ describe("Authorized browser-first web search", () => {
       { href: "https://www.google.com/url?q=http%3A%2F%2Flocalhost%2Fadmin", heading: "Localhost Admin" },
       { href: "https://www.google.com/url?q=http%3A%2F%2F127.0.0.1%2Fsecret", heading: "Loopback Secret" },
       { href: "https://www.google.com/search?q=next", heading: "Next page" },
+      { href: "https://www.google.com./search?q=next", heading: "Dotted Next page" },
+      { href: "https://google.com./preferences", heading: "Dotted Preferences" },
       { href: "https://user:pass@secret.example/private", heading: "Private" },
     ]
     class StubBrowserService extends Service {
