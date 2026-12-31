@@ -19,6 +19,7 @@ export interface Chain {
   readonly token: string;
   gateway: Gateway;
   chainId: bigint;
+  flipToChainId: bigint | null;
   automine: boolean;
   symbolEncoding: "string" | "bytes32";
   readonly sent: string[];
@@ -150,7 +151,11 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
   const node = (call: Call): Answer => {
     const [first, second] = call.params;
     switch (call.method) {
-      case "eth_chainId": return { result: toQuantity(state.chainId) };
+      case "eth_chainId": {
+        const result = toQuantity(state.chainId);
+        if (state.flipToChainId !== null) { state.chainId = state.flipToChainId; state.flipToChainId = null; }
+        return { result };
+      }
       case "eth_blockNumber": return { result: toQuantity(blocks.length - 1) };
       case "eth_getBlockByNumber": return { result: block(first) };
       case "eth_getBalance": return { result: toQuantity(balance(String(first))) };
@@ -209,6 +214,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     token,
     gateway: "pass",
     chainId,
+    flipToChainId: null,
     automine: true,
     symbolEncoding: "string",
     sent: [],

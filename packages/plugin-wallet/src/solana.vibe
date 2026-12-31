@@ -69,6 +69,12 @@ module node {
     const guard = async (): Promise<void> => {
       if (await genesis() !== chainId) throw new Error("Wallet RPC answered from a different Solana chain")
     }
+    const guarded = async <A>(read: () => Promise<A>): Promise<A> => {
+      await guard()
+      const result = await read()
+      await guard()
+      return result
+    }
 
     const mintOf = async (mint: Address) => {
       const found = (await rpc("getAccountInfo", [mint, jsonParsed], Account)).value
@@ -128,14 +134,12 @@ module node {
       supportsSigning: false,
       recipient: addressOf,
       token: addressOf,
-      nativeBalance: async () => { await guard(); return String((await rpc("getBalance", [owner, confirmed], Balance)).value) },
-      tokenFacts: async (input) => {
-        await guard()
+      nativeBalance: () => guarded(async () => String((await rpc("getBalance", [owner, confirmed], Balance)).value)),
+      tokenFacts: (input) => guarded(async () => {
         const mint = addressOf(input)
         return factsOf(mint, (await mintOf(mint)).decimals)
-      },
-      tokenHoldings: async () => {
-        await guard()
+      }),
+      tokenHoldings: () => guarded(async () => {
         const [standard, extended] = tokenPrograms.map((programId) => rpc("getTokenAccountsByOwner", [owner, { programId }, jsonParsed], OwnedTokens))
         const unserved = (refusal: unknown) => {
           if (refusal instanceof Error && refusal.cause === invalidParams) return { value: [] }
@@ -148,14 +152,13 @@ module node {
           held.set(info.mint, { decimals: info.tokenAmount.decimals, units: (held.get(info.mint)?.units ?? 0n) + BigInt(info.tokenAmount.amount) })
         }
         return [...held].filter(([, { units }]) => units > 0n).map(([mint, { decimals, units }]) => ({ ...factsOf(mint, decimals), atomicUnits: String(units) }))
-      },
-      quote: async (transfer) => { await guard(); return { maximumFee: String(await feeOf(await unsigned(transfer))) } },
-      receipt: async (signature) => {
-        await guard()
+      }),
+      quote: (transfer) => guarded(async () => ({ maximumFee: String(await feeOf(await unsigned(transfer))) })),
+      receipt: (signature) => guarded(async () => {
         const [status] = (await rpc("getSignatureStatuses", [[signature], { searchTransactionHistory: true }], Statuses)).value
         if (status?.confirmationStatus !== "finalized") return "unresolved"
         return status.err === null ? "confirmed" : "failed"
-      },
+      }),
       close: () => {},
     }
     return { account, rpc, genesis, unsigned, feeOf }

@@ -1035,21 +1035,40 @@ it.live('Find a Solana transfer by its signature after its broadcast answer was 
   const transfer: AssetTransfer = { asset: { kind: "native" }, recipient: payer.address, atomicUnits: "1" }
   const quote = try promise(() => signer.quote(transfer))
   const signed = try promise(() => signer.sign(transfer, quote))
+  const homeGenesis = chain.genesisHash
+  const mint = chain.mint("token", 6)
+  const flipped: string[] = []
+  chain.flipGenesisHash = payer.address
+  flipped.push(try solanaOutcome(() => signer.nativeBalance()))
+  chain.genesisHash = homeGenesis
+  chain.flipGenesisHash = payer.address
+  flipped.push(try solanaOutcome(() => signer.tokenFacts(mint)))
+  chain.genesisHash = homeGenesis
+  chain.flipGenesisHash = payer.address
+  flipped.push(try solanaOutcome(() => signer.tokenHoldings([])))
+  chain.genesisHash = homeGenesis
+  chain.flipGenesisHash = payer.address
+  flipped.push(try solanaOutcome(() => signer.quote(transfer)))
+  chain.genesisHash = homeGenesis
+  chain.flipGenesisHash = payer.address
+  flipped.push(try solanaOutcome(() => signer.receipt(signed.operationRef)))
   chain.genesisHash = payer.address
   const moved = [try solanaOutcome(() => signer.sign(transfer, quote)), try solanaOutcome(() => signed.broadcast())]
   const reads = [
     try solanaOutcome(() => signer.nativeBalance()),
+    try solanaOutcome(() => signer.tokenFacts(mint)),
     try solanaOutcome(() => signer.tokenHoldings([])),
     try solanaOutcome(() => signer.quote(transfer)),
     try solanaOutcome(() => signer.receipt(signed.operationRef)),
   ]
-  try Effect.try(() => assert.deepStrictEqual({ rows, moved, reads, sends: chain.sent.length }, {
+  try Effect.try(() => assert.deepStrictEqual({ rows, flipped, moved, reads, sends: chain.sent.length }, {
     rows: [
       { gateway: "lost", answered: "fetch failed", receipt: "confirmed", paid: "1000000" },
       { gateway: "refused", answered: "The wallet RPC refused sendTransaction", receipt: "unresolved", paid: "0" },
     ],
+    flipped: Array(5).fill("Wallet RPC answered from a different Solana chain"),
     moved: ["The Solana chain changed before signing", "The Solana chain changed before broadcast"],
-    reads: Array(4).fill("Wallet RPC answered from a different Solana chain"),
+    reads: Array(5).fill("Wallet RPC answered from a different Solana chain"),
     sends: 2,
   }))
 })
@@ -1081,16 +1100,32 @@ it.live('Read no EVM balance, holdings, quote or receipt from an RPC that moved 
     const started = try world({})
     const account = try promise(() => openEvmAccount({ family: "EvmWallet", chainId: "31337", rpc: started.chain.url }, started.account))
     const before = try promise(() => account.nativeBalance())
-    started.chain.chainId = 1337n
+    const flipped: string[] = []
+    started.chain.flipToChainId = 1337n
+    flipped.push(try solanaOutcome(() => account.nativeBalance()))
+    started.chain.chainId = 31337n
+    started.chain.flipToChainId = 1337n
+    flipped.push(try solanaOutcome(() => account.tokenFacts(started.chain.token)))
+    started.chain.chainId = 31337n
+    started.chain.flipToChainId = 1337n
+    flipped.push(try solanaOutcome(() => account.tokenHoldings([started.chain.token])))
+    started.chain.chainId = 31337n
+    started.chain.flipToChainId = 1337n
+    flipped.push(try solanaOutcome(() => account.quote({ asset: { kind: "native" }, recipient: started.chain.recipient, atomicUnits: "1" })))
+    started.chain.chainId = 31337n
+    started.chain.flipToChainId = 1337n
+    flipped.push(try solanaOutcome(() => account.receipt(`0x${"a".repeat(64)}`)))
     const reads = [
       try solanaOutcome(() => account.nativeBalance()),
+      try solanaOutcome(() => account.tokenFacts(started.chain.token)),
       try solanaOutcome(() => account.tokenHoldings([started.chain.token])),
       try solanaOutcome(() => account.quote({ asset: { kind: "native" }, recipient: started.chain.recipient, atomicUnits: "1" })),
       try solanaOutcome(() => account.receipt(`0x${"a".repeat(64)}`)),
     ]
-    try Effect.try(() => assert.deepStrictEqual({ before, reads }, {
+    try Effect.try(() => assert.deepStrictEqual({ before, flipped, reads }, {
       before: "10000000000000000000",
-      reads: Array(4).fill("Wallet RPC answered from a different EVM chain"),
+      flipped: Array(5).fill("Wallet RPC answered from a different EVM chain"),
+      reads: Array(5).fill("Wallet RPC answered from a different EVM chain"),
     }))
   }
 }, 60_000)
