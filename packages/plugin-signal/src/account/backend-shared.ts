@@ -118,6 +118,12 @@ export function normalizeWireChatId(raw: string): string {
   }
   if (lower.startsWith("group:") && /^[A-Za-z0-9_-]{1,64}$/.test(trimmed.slice(6))) return `group:${trimmed.slice(6)}`
   if (lower === "note:self") return "note:self"
+  for (const prefix of ["aci", "group"] as const) {
+    if (lower.startsWith(`${prefix}:`)) {
+      const cleaned = trimmed.slice(prefix.length + 1).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64)
+      return `${prefix}:${cleaned !== "" ? cleaned : "unknown"}`
+    }
+  }
   if (WIRE_CHAT_ID_RE.test(trimmed)) return trimmed
   if (BARE_UUID_RE.test(trimmed)) return `aci:${trimmed.toLowerCase()}`
   const cleaned = trimmed.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64)

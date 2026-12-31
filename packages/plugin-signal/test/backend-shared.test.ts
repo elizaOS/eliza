@@ -8,5 +8,8 @@ describe("normalizeWireChatId", () => {
     assert.strictEqual(normalizeWireChatId("Group:AbC123"), "group:AbC123")
     assert.strictEqual(normalizeWireChatId("NOTE:SELF"), "note:self")
     assert.strictEqual(normalizeWireChatId(`aci:${uuid}`), `aci:${uuid.toLowerCase()}`)
+    assert.strictEqual(normalizeWireChatId("Group:abc=def"), "group:abcdef")
+    assert.strictEqual(normalizeWireChatId("ACI:abc.def"), "aci:abcdef")
+    assert.strictEqual(normalizeWireChatId(`group:${"a".repeat(70)}`), `group:${"a".repeat(64)}`)
   })
 })
