@@ -4,6 +4,13 @@ module node {
   import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite"
   import * as Core from "@elizaos/core"
 
+  const plainLetters: Readonly<Record<string, string>> = {
+    ß: "ss", æ: "ae", œ: "oe", ø: "o", đ: "d", ł: "l", þ: "th", ð: "d",
+  }
+
+  const foldPlain = (value: string) => value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[ßæœøđłþð]/gu, (letter) => plainLetters[letter] ?? letter)
+
+  
   export const SQLITE_CORE_SCHEMA_SQL = [
     "CREATE TABLE IF NOT EXISTS eliza_agents (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, data TEXT NOT NULL);",
     "CREATE TABLE IF NOT EXISTS eliza_entities (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, created_at INTEGER NOT NULL, data TEXT NOT NULL);",
@@ -837,7 +844,7 @@ module node {
     }
 
     async searchMessages(params: Parameters<Core.IDatabaseAdapter["searchMessages"]>[0]): Promise<Core.MessageSearchHit[]> {
-      const needle = params.query.trim().toLowerCase()
+      const needle = foldPlain(params.query.trim())
       if (!needle || params.roomIds.length === 0) return []
       const pool = await this.getMemoriesByRoomIds({
         roomIds: params.roomIds,
@@ -849,7 +856,7 @@ module node {
         const at = mem.createdAt ?? 0
         if (params.since !== undefined && at < params.since) continue
         if (params.until !== undefined && at > params.until) continue
-        if (mem.content.text?.toLowerCase().includes(needle)) hits.push({ memory: mem, ftsRank: 1, trigramSimilarity: 1 })
+        if (mem.content.text !== undefined && foldPlain(mem.content.text).includes(needle)) hits.push({ memory: mem, ftsRank: 1, trigramSimilarity: 1 })
       }
       return slicePage(hits, params.offset, params.limit)
     }
