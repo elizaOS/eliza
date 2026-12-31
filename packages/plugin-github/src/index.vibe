@@ -218,10 +218,11 @@ function notificationLink(item: Notification): string {
     const [repos, owner, name, kind, id, extra] = parts
     if (repos !== "repos" || owner === undefined || name === undefined || extra !== undefined) return ""
     if (!/^[A-Za-z\d](?:[A-Za-z\d-]{0,38})$/.test(owner) || !/^[A-Za-z\d._-]{1,100}$/.test(name)) return ""
-    if ((kind === "issues" || kind === "pulls") && id !== undefined && /^\d+$/.test(id)) {
+    if ((kind === "issues" || kind === "pulls") && id !== undefined && /^\d+$/.test(id)
+      && item.subject.type === (kind === "pulls" ? "PullRequest" : "Issue")) {
       return ` https://github.com/${owner}/${name}/${kind === "pulls" ? "pull" : "issues"}/${id}`
     }
-    if (kind === "commits" && id !== undefined && /^[A-Fa-f\d]{7,64}$/.test(id)) {
+    if (kind === "commits" && item.subject.type === "Commit" && id !== undefined && /^[A-Fa-f\d]{7,64}$/.test(id)) {
       return ` https://github.com/${owner}/${name}/commit/${id}`
     }
     return ""
