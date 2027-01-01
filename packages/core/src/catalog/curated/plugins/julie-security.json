@@ -1,7 +1,7 @@
 {
 	"id": "julie-security",
 	"name": "Julie Security",
-	"description": "Julie Security Network pre-swap honeypot/quarantine gate for elizaOS agents: audit any token or wallet before a swap/transfer, with autonomous x402 Base USDC payment.",
+	"description": "Julie Security Network pre-swap honeypot/quarantine gate for elizaOS agents: audit a token contract (PROCEED/WARN/BLOCK) before trading. Read-only, no wallet or private keys, no autopay; 10 free checks/day, then paid endpoints return HTTP 402 ($0.01 x402) and the plugin fails closed.",
 	"npmName": "plugin-julie-security",
 	"version": "1.0.0",
 	"source": "store",
