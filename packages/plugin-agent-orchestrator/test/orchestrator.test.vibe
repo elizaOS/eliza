@@ -364,6 +364,13 @@ it.effect('A quoted ACP adapter command keeps its executable path and arguments 
     assert.deepStrictEqual(parseAdapterCommand("claude-agent-acp --flag"), ["claude-agent-acp", "--flag"])
     assert.deepStrictEqual(parseAdapterCommand("'/opt/My Agents/codex-acp'"), ["/opt/My Agents/codex-acp"])
     assert.deepStrictEqual(parseAdapterCommand('"C:\\Program Files\\agent.exe" --flag'), ["C:\\Program Files\\agent.exe", "--flag"])
+    assert.deepStrictEqual(parseAdapterCommand('"\\\\fileserver\\agents\\claude-acp.exe" --flag'), ["\\\\fileserver\\agents\\claude-acp.exe", "--flag"])
+    assert.deepStrictEqual(parseAdapterCommand('agent --dir "C:\\dir\\" --flag'), ["agent", "--dir", "C:\\dir\\", "--flag"])
+    const rejected = (command: string) => { try { parseAdapterCommand(command); return false } catch { return true } }
+    assert.strictEqual(rejected('"/opt/My Agents/claude-acp --flag'), true)
+    assert.strictEqual(rejected("'/opt/My Agents/claude-acp --flag"), true)
+    assert.strictEqual(rejected('"" --flag'), true)
+    assert.strictEqual(rejected("   "), true)
   })
 })
 

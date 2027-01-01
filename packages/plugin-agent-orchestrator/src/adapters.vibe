@@ -601,7 +601,6 @@ export function parseAdapterCommand(command: string): string[] {
     const ch = command[i]!
     if (quote !== undefined) {
       if (ch === quote) quote = undefined
-      else if (ch === "\\" && quote === '"' && (command[i + 1] === '"' || command[i + 1] === "\\")) { current += command[i + 1]; i += 1 }
       else current += ch
     } else if (ch === '"' || ch === "'") {
       quote = ch
@@ -617,13 +616,19 @@ export function parseAdapterCommand(command: string): string[] {
       started = true
     }
   }
+  if (quote !== undefined) throw new Error(`Unterminated ${quote} quote in ACP adapter command: ${command}`)
   if (started || current !== "") parts.push(current)
+  if (parts.length === 0 || parts[0] === "") throw new Error(`ACP adapter command is empty: ${command}`)
   return parts
 }
 
 export function adapterInstalled(adapter: KnownAdapterId, env: Readonly<Record<string, string | undefined>> = readHostEnv()): boolean {
   const command = resolveAdapterCommand(adapter, env)
-  return executableExists(parseAdapterCommand(command)[0] ?? command, env)
+  try {
+    return executableExists(parseAdapterCommand(command)[0]!, env)
+  } catch {
+    return false
+  }
 }
 
 export function probeAvailableAdapters(

@@ -770,7 +770,9 @@ export class AcpService extends Service {
     }
     const env = adapterEnvironment(this.runtime)
     if (this.transport instanceof NativeStdioAcpTransport && !adapterInstalled(agentType, env)) {
-      const name = parseAdapterCommand(resolveAdapterCommand(agentType, env))[0]
+      const configured = resolveAdapterCommand(agentType, env)
+      let name = configured
+      try { name = parseAdapterCommand(configured)[0]! } catch { /* malformed command: report it as configured, not "undefined" */ }
       throw new SubscriptionCodingAdapterError({ adapterId: agentType, code: "ADAPTER_NOT_INSTALLED", reason: `Install ${name} or configure the ${agentType} ACP command. Use direct coding tools for work without a subagent.` })
     }
     return agentType
