@@ -60,6 +60,29 @@ describe('object keys go through secret, PII, log and tool-diagnostic redaction 
     assert.deepStrictEqual(Object.values(out).sort(), [1, 2])
   })
 
+  it("round-trips a secret key colliding with its own placeholder key", () => {
+    const session = new SecretSwapSession({ knownSecrets: { apiKey: SECRET } })
+    const placeholder = Effect.runSync(substituteSecretsInValue(session, SECRET)) as string
+    assert.notStrictEqual(placeholder, SECRET)
+    const input = { [SECRET]: 1, [placeholder]: 2 }
+    const out = Effect.runSync(substituteSecretsInValue(session, input)) as Record<string, unknown>
+    assert.notInclude(JSON.stringify(out), SECRET)
+    assert.deepStrictEqual(Object.values(out).sort(), [1, 2])
+    assert.deepStrictEqual(Effect.runSync(restoreSecretsInValue(session, out)), input)
+  })
+
+  it("round-trips a PII key colliding with its own pseudonym key", () => {
+    const session = new PseudonymSession({ salt: "object-key-collision" })
+    session.learnSpans(EMAIL, [{ kind: "email", value: EMAIL, start: 0, end: EMAIL.length }])
+    const pseudonym = Effect.runSync(substitutePseudonymsInValue(session, EMAIL)) as string
+    assert.notStrictEqual(pseudonym, EMAIL)
+    const input = { [EMAIL]: 1, [pseudonym]: 2 }
+    const out = Effect.runSync(substitutePseudonymsInValue(session, input)) as Record<string, unknown>
+    assert.notInclude(JSON.stringify(out), EMAIL)
+    assert.deepStrictEqual(Object.values(out).sort(), [1, 2])
+    assert.deepStrictEqual(Effect.runSync(restorePseudonymsInValue(session, out)), input)
+  })
+
   it("redacts a secret held in an object key in tool diagnostics", () => {
     const redact = composeToolDiagnosticRedactor({
       redactSecrets: (text) => text.replaceAll(SECRET, "[REDACTED:SECRET]"),

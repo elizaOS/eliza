@@ -92,3 +92,20 @@ export function uniqueOwnKey(target: object, key: string): string {
   while (Object.hasOwn(target, `${key} (${suffix})`)) suffix += 1
   return `${key} (${suffix})`
 }
+
+// Reversible transforms (secret-swap, PII pseudonyms) cannot use the plain
+// " (2)" suffix: on restore the placeholder/surrogate inside "PH (2)" would
+// be rewritten, so the colliding literal key would not come back. The
+// " (duplicate n)" marker is what the restore walk recognises and strips,
+// restoring that key literally instead of mapping it.
+export function uniqueReversibleKey(target: object, key: string): string {
+  if (!Object.hasOwn(target, key)) return key
+  let suffix = 2
+  while (Object.hasOwn(target, `${key} (duplicate ${suffix})`)) suffix += 1
+  return `${key} (duplicate ${suffix})`
+}
+
+export function reversibleCollisionBase(key: string): string | undefined {
+  const match = /^(.*) \(duplicate (\d+)\)$/.exec(key)
+  return match ? match[1] : undefined
+}

@@ -343,7 +343,7 @@ module walk {
     validArrayLength,
   } from "./pii-pseudonymizer.vibe"
   import { isRuntimeAbortSignal } from "./runtime-abort-signal.vibe"
-  import { uniqueOwnKey } from "../utils/type-guards.vibe"
+  import { reversibleCollisionBase, uniqueReversibleKey } from "../utils/type-guards.vibe"
 
   const AUTHORED_PII_SKIP_FIELDS: ReadonlySet<string> = new Set([
     "tools",
@@ -483,6 +483,7 @@ module walk {
     mapString: (text: string) => string,
     field?: string,
     excludeAuthored = false,
+    restoreKeys = false,
   ): unknown {
     if (typeof value === "string") {
       reservePiiPseudonymBytes(ctx, value.length)
@@ -512,7 +513,7 @@ module walk {
         return mapOwnArray(
           size,
           (index) => ownValueDescriptor(value, index),
-          (item) => walkPiiPseudonymValue(item, depth + 1, ctx, mapString, field, excludeAuthored),
+          (item) => walkPiiPseudonymValue(item, depth + 1, ctx, mapString, field, excludeAuthored, restoreKeys),
         )
       }
 
@@ -547,12 +548,16 @@ module walk {
         }
         const skipOpaqueImageValue = mediaType !== undefined &&
           inspectPiiWalk("imageField", () => opaqueImageField(mediaType, key, descriptor.value))
-        Object.defineProperty(next, uniqueOwnKey(next, mapString(key)), {
+        const collisionBase = restoreKeys ? reversibleCollisionBase(key) : undefined
+        const mappedKey = collisionBase !== undefined && mapString(collisionBase) !== collisionBase
+          ? collisionBase
+          : mapString(key)
+        Object.defineProperty(next, uniqueReversibleKey(next, mappedKey), {
           configurable: true,
           enumerable: true,
           value: skipOpaqueImageValue
             ? descriptor.value
-            : walkPiiPseudonymValue(descriptor.value, depth + 1, ctx, mapString, depth === 0 ? key : field, excludeAuthored),
+            : walkPiiPseudonymValue(descriptor.value, depth + 1, ctx, mapString, depth === 0 ? key : field, excludeAuthored, restoreKeys),
           writable: true,
         })
       }
@@ -563,8 +568,20 @@ module walk {
   }
 
   /** @throws {ElizaError} */
-  export function mapPiiStrings(value: unknown, mapString: (text: string) => string): unknown {
-    return walkPiiPseudonymValue(value, 0, createPiiPseudonymWalkContext(), mapString)
+  export function mapPiiStrings(
+    value: unknown,
+    mapString: (text: string) => string,
+    options: { restoreKeys?: boolean } = {},
+  ): unknown {
+    return walkPiiPseudonymValue(
+      value,
+      0,
+      createPiiPseudonymWalkContext(),
+      mapString,
+      undefined,
+      false,
+      options.restoreKeys ?? false,
+    )
   }
 
   /** @throws {ElizaError} */
@@ -624,7 +641,7 @@ export effect function substitutePseudonymsInValue<T>(session: PseudonymSession,
 }
 
 export effect function restorePseudonymsInValue<T>(session: PseudonymSession, value: T) {
-  return try Effect.try({ try: () => mapPiiStrings(value, (text) => session.restoreText(text)) as T, catch: elizaErrorOrForeign })
+  return try Effect.try({ try: () => mapPiiStrings(value, (text) => session.restoreText(text), { restoreKeys: true }) as T, catch: elizaErrorOrForeign })
 }
 
 export effect function learnPseudonyms(session: PseudonymSession, text: string) {
