@@ -612,10 +612,15 @@ it.effect('MCP_SERVERS accepts the standard mcpServers shape with command/url en
       mcpServers: {
         files: { command: "npx", args: ["-y", "server-files"], env: { ROOT: "/tmp" } },
         remote: { url: "https://mcp.example.com/mcp" },
+        off: { command: "npx", args: ["-y", "server-off"], disabled: true },
+        offRemote: { url: "https://mcp.example.com/off", disabled: true },
       },
     }))
-    assert.deepStrictEqual(Object.keys(parsed).sort(), ["files", "remote"])
+    assert.deepStrictEqual(Object.keys(parsed).sort(), ["files", "off", "offRemote", "remote"])
     assert.strictEqual(parsed.files?.transport, "StdioTransport")
     assert.strictEqual(parsed.remote?.transport, "HttpTransport")
+    assert.strictEqual(parsed.files?.enabled, true)
+    assert.strictEqual(parsed.off?.enabled, false)
+    assert.strictEqual(parsed.offRemote?.enabled, false)
   })
 })

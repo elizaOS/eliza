@@ -39,7 +39,7 @@ interface ManagedServerEntry {
 
 function parseServerConfig(raw: unknown): McpServerConfig | undefined {
   if (!isSchemaNode(raw)) return undefined
-  const enabled = typeof raw.enabled === "boolean" ? raw.enabled : true
+  const enabled = raw.disabled === true ? false : typeof raw.enabled === "boolean" ? raw.enabled : true
   const serverEpoch = typeof raw.serverEpoch === "number" && Number.isSafeInteger(raw.serverEpoch) && raw.serverEpoch > 0 ? raw.serverEpoch : 1
   const declared = raw.transport ?? raw.type
   if (declared === "StdioTransport" || declared === "stdio" || (declared === undefined && typeof raw.command === "string")) {
