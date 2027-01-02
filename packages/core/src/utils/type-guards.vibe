@@ -93,11 +93,8 @@ export function uniqueOwnKey(target: object, key: string): string {
   return `${key} (${suffix})`
 }
 
-// Reversible transforms (secret-swap, PII pseudonyms) cannot use the plain
-// " (2)" suffix: on restore the placeholder/surrogate inside "PH (2)" would
-// be rewritten, so the colliding literal key would not come back. The
-// " (duplicate n)" marker is what the restore walk recognises and strips,
-// restoring that key literally instead of mapping it.
+const REVERSIBLE_DUPLICATE_LITERAL_SUFFIX = " (duplicate literal)"
+
 export function uniqueReversibleKey(target: object, key: string): string {
   if (!Object.hasOwn(target, key)) return key
   let suffix = 2
@@ -108,4 +105,46 @@ export function uniqueReversibleKey(target: object, key: string): string {
 export function reversibleCollisionBase(key: string): string | undefined {
   const match = /^(.*) \(duplicate (\d+)\)$/.exec(key)
   return match ? match[1] : undefined
+}
+
+export function encodeReversibleKey(mappedKey: string): string {
+  return reversibleCollisionBase(mappedKey) !== undefined ||
+      mappedKey.endsWith(REVERSIBLE_DUPLICATE_LITERAL_SUFFIX)
+    ? `${mappedKey}${REVERSIBLE_DUPLICATE_LITERAL_SUFFIX}`
+    : mappedKey
+}
+
+export function decodeReversibleKey(
+  key: string,
+  siblings: ReadonlySet<string>,
+  mapString: (text: string) => string,
+): string {
+  if (key.endsWith(REVERSIBLE_DUPLICATE_LITERAL_SUFFIX)) {
+    return mapString(key.slice(0, -REVERSIBLE_DUPLICATE_LITERAL_SUFFIX.length))
+  }
+  const collisionBase = reversibleCollisionBase(key)
+  if (
+    collisionBase !== undefined &&
+    siblings.has(collisionBase) &&
+    mapString(collisionBase) !== collisionBase
+  ) {
+    return collisionBase.endsWith(REVERSIBLE_DUPLICATE_LITERAL_SUFFIX)
+      ? collisionBase.slice(0, -REVERSIBLE_DUPLICATE_LITERAL_SUFFIX.length)
+      : collisionBase
+  }
+  return mapString(key)
+}
+
+export function placeReversibleKey(
+  target: Record<string, unknown>,
+  candidate: string,
+  derived: boolean,
+): string {
+  if (!Object.hasOwn(target, candidate)) return candidate
+  if (!derived) return uniqueReversibleKey(target, candidate)
+  const literalValue = target[candidate]
+  const literalKey = uniqueReversibleKey(target, candidate)
+  delete target[candidate]
+  defineOwnValue(target, literalKey, literalValue)
+  return candidate
 }

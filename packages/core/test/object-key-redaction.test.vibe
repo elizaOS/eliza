@@ -83,6 +83,44 @@ describe('object keys go through secret, PII, log and tool-diagnostic redaction 
     assert.deepStrictEqual(Effect.runSync(restorePseudonymsInValue(session, out)), input)
   })
 
+  it("round-trips secret keys that legitimately end in a duplicate suffix", () => {
+    const inputs = [
+      { [`${SECRET} (duplicate 2)`]: 1 },
+      { [SECRET]: 1, [`${SECRET} (duplicate 2)`]: 2 },
+    ]
+    for (const input of inputs) {
+      const session = new SecretSwapSession({ knownSecrets: { apiKey: SECRET } })
+      const out = Effect.runSync(substituteSecretsInValue(session, input)) as Record<string, unknown>
+      assert.notInclude(JSON.stringify(out), SECRET)
+      assert.deepStrictEqual(Effect.runSync(restoreSecretsInValue(session, out)), input)
+    }
+    const session = new SecretSwapSession({ knownSecrets: { apiKey: SECRET } })
+    const placeholder = Effect.runSync(substituteSecretsInValue(session, SECRET)) as string
+    const reversed = { [placeholder]: 2, [SECRET]: 1 }
+    const out = Effect.runSync(substituteSecretsInValue(session, reversed)) as Record<string, unknown>
+    assert.deepStrictEqual(Effect.runSync(restoreSecretsInValue(session, out)), reversed)
+  })
+
+  it("round-trips PII keys that legitimately end in a duplicate suffix", () => {
+    const inputs = [
+      { [`${EMAIL} (duplicate 2)`]: 1 },
+      { [EMAIL]: 1, [`${EMAIL} (duplicate 2)`]: 2 },
+    ]
+    for (const input of inputs) {
+      const session = new PseudonymSession({ salt: "object-key-duplicate-suffix" })
+      session.learnSpans(EMAIL, [{ kind: "email", value: EMAIL, start: 0, end: EMAIL.length }])
+      const out = Effect.runSync(substitutePseudonymsInValue(session, input)) as Record<string, unknown>
+      assert.notInclude(JSON.stringify(out), EMAIL)
+      assert.deepStrictEqual(Effect.runSync(restorePseudonymsInValue(session, out)), input)
+    }
+    const session = new PseudonymSession({ salt: "object-key-duplicate-suffix" })
+    session.learnSpans(EMAIL, [{ kind: "email", value: EMAIL, start: 0, end: EMAIL.length }])
+    const pseudonym = Effect.runSync(substitutePseudonymsInValue(session, EMAIL)) as string
+    const reversed = { [pseudonym]: 2, [EMAIL]: 1 }
+    const out = Effect.runSync(substitutePseudonymsInValue(session, reversed)) as Record<string, unknown>
+    assert.deepStrictEqual(Effect.runSync(restorePseudonymsInValue(session, out)), reversed)
+  })
+
   it("redacts a secret held in an object key in tool diagnostics", () => {
     const redact = composeToolDiagnosticRedactor({
       redactSecrets: (text) => text.replaceAll(SECRET, "[REDACTED:SECRET]"),
