@@ -127,6 +127,7 @@ module node {
       if (typeof value === "object") for (const [condition, candidate] of Object.entries(value)) if (conditions[mode].has(condition)) {
         const found = pick(candidate)
         if (found !== undefined) return found
+        if (Array.isArray(candidate)) return null
       }
       return undefined
     }
