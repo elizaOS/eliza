@@ -33,8 +33,8 @@ const SENSITIVE_QUERY_KEYS = new Set([
 ])
 
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
-  amp: "&", AMP: "&", lt: "<", LT: "<", gt: ">", GT: ">", quot: '"', QUOT: '"', apos: "'", nbsp: " ",
-  mdash: "\u2014", ndash: "\u2013", copy: "\u00a9", COPY: "\u00a9", reg: "\u00ae", REG: "\u00ae", trade: "\u2122",
+  amp: "&", AMP: "&", lt: "<", LT: "<", gt: ">", GT: ">", quot: '"', QUOT: '"', apos: "'", APOS: "'", nbsp: " ", NBSP: " ",
+  mdash: "\u2014", MDASH: "\u2014", ndash: "\u2013", NDASH: "\u2013", copy: "\u00a9", COPY: "\u00a9", reg: "\u00ae", REG: "\u00ae", trade: "\u2122",
   lsquo: "\u2018", rsquo: "\u2019", sbquo: "\u201a", ldquo: "\u201c", rdquo: "\u201d", bdquo: "\u201e",
   dagger: "\u2020", Dagger: "\u2021", hellip: "\u2026", permil: "\u2030", prime: "\u2032", Prime: "\u2033",
   lsaquo: "\u2039", rsaquo: "\u203a", oline: "\u203e", frasl: "\u2044", bull: "\u2022", middot: "\u00b7",
