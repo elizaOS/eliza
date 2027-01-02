@@ -85,3 +85,66 @@ export function defineOwnValue(target: object, key: PropertyKey, value: unknown)
     writable: true,
   })
 }
+
+export function uniqueOwnKey(target: object, key: string): string {
+  if (!Object.hasOwn(target, key)) return key
+  let suffix = 2
+  while (Object.hasOwn(target, `${key} (${suffix})`)) suffix += 1
+  return `${key} (${suffix})`
+}
+
+const REVERSIBLE_DUPLICATE_LITERAL_SUFFIX = " (duplicate literal)"
+
+export function uniqueReversibleKey(target: object, key: string): string {
+  if (!Object.hasOwn(target, key)) return key
+  let suffix = 2
+  while (Object.hasOwn(target, `${key} (duplicate ${suffix})`)) suffix += 1
+  return `${key} (duplicate ${suffix})`
+}
+
+export function reversibleCollisionBase(key: string): string | undefined {
+  const match = /^(.*) \(duplicate (\d+)\)$/.exec(key)
+  return match ? match[1] : undefined
+}
+
+export function encodeReversibleKey(mappedKey: string): string {
+  return reversibleCollisionBase(mappedKey) !== undefined ||
+      mappedKey.endsWith(REVERSIBLE_DUPLICATE_LITERAL_SUFFIX)
+    ? `${mappedKey}${REVERSIBLE_DUPLICATE_LITERAL_SUFFIX}`
+    : mappedKey
+}
+
+export function decodeReversibleKey(
+  key: string,
+  siblings: ReadonlySet<string>,
+  mapString: (text: string) => string,
+): string {
+  if (key.endsWith(REVERSIBLE_DUPLICATE_LITERAL_SUFFIX)) {
+    return mapString(key.slice(0, -REVERSIBLE_DUPLICATE_LITERAL_SUFFIX.length))
+  }
+  const collisionBase = reversibleCollisionBase(key)
+  if (
+    collisionBase !== undefined &&
+    siblings.has(collisionBase) &&
+    mapString(collisionBase) !== collisionBase
+  ) {
+    return collisionBase.endsWith(REVERSIBLE_DUPLICATE_LITERAL_SUFFIX)
+      ? collisionBase.slice(0, -REVERSIBLE_DUPLICATE_LITERAL_SUFFIX.length)
+      : collisionBase
+  }
+  return mapString(key)
+}
+
+export function placeReversibleKey(
+  target: Record<string, unknown>,
+  candidate: string,
+  derived: boolean,
+): string {
+  if (!Object.hasOwn(target, candidate)) return candidate
+  if (!derived) return uniqueReversibleKey(target, candidate)
+  const literalValue = target[candidate]
+  const literalKey = uniqueReversibleKey(target, candidate)
+  delete target[candidate]
+  defineOwnValue(target, literalKey, literalValue)
+  return candidate
+}

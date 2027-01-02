@@ -343,6 +343,7 @@ module walk {
     validArrayLength,
   } from "./pii-pseudonymizer.vibe"
   import { isRuntimeAbortSignal } from "./runtime-abort-signal.vibe"
+  import { decodeReversibleKey, encodeReversibleKey, placeReversibleKey, uniqueReversibleKey } from "../utils/type-guards.vibe"
 
   const AUTHORED_PII_SKIP_FIELDS: ReadonlySet<string> = new Set([
     "tools",
@@ -482,6 +483,8 @@ module walk {
     mapString: (text: string) => string,
     field?: string,
     excludeAuthored = false,
+    restoreKeys = false,
+    encodeKeys = false,
   ): unknown {
     if (typeof value === "string") {
       reservePiiPseudonymBytes(ctx, value.length)
@@ -511,13 +514,14 @@ module walk {
         return mapOwnArray(
           size,
           (index) => ownValueDescriptor(value, index),
-          (item) => walkPiiPseudonymValue(item, depth + 1, ctx, mapString, field, excludeAuthored),
+          (item) => walkPiiPseudonymValue(item, depth + 1, ctx, mapString, field, excludeAuthored, restoreKeys, encodeKeys),
         )
       }
 
       const next: Record<string, unknown> = {}
       const keys = inspectPiiWalk("ownKeys", () => Reflect.ownKeys(value))
       reservePiiPseudonymVisits(ctx, keys.length)
+      const siblings = new Set(keys.filter((sibling): sibling is string => typeof sibling === "string"))
       const mediaType = field === "images" && depth === 2
         ? imageMediaType(inspectPiiWalk("getOwnPropertyDescriptor", () => Object.getOwnPropertyDescriptor(value, "mediaType")))
         : undefined
@@ -546,12 +550,18 @@ module walk {
         }
         const skipOpaqueImageValue = mediaType !== undefined &&
           inspectPiiWalk("imageField", () => opaqueImageField(mediaType, key, descriptor.value))
-        Object.defineProperty(next, key, {
+        const mappedKey = restoreKeys
+          ? decodeReversibleKey(key, siblings, mapString)
+          : mapString(key)
+        const placedKey = restoreKeys || !encodeKeys
+          ? uniqueReversibleKey(next, mappedKey)
+          : placeReversibleKey(next, encodeReversibleKey(mappedKey), mappedKey !== key)
+        Object.defineProperty(next, placedKey, {
           configurable: true,
           enumerable: true,
           value: skipOpaqueImageValue
             ? descriptor.value
-            : walkPiiPseudonymValue(descriptor.value, depth + 1, ctx, mapString, depth === 0 ? key : field, excludeAuthored),
+            : walkPiiPseudonymValue(descriptor.value, depth + 1, ctx, mapString, depth === 0 ? key : field, excludeAuthored, restoreKeys, encodeKeys),
           writable: true,
         })
       }
@@ -562,8 +572,21 @@ module walk {
   }
 
   /** @throws {ElizaError} */
-  export function mapPiiStrings(value: unknown, mapString: (text: string) => string): unknown {
-    return walkPiiPseudonymValue(value, 0, createPiiPseudonymWalkContext(), mapString)
+  export function mapPiiStrings(
+    value: unknown,
+    mapString: (text: string) => string,
+    options: { restoreKeys?: boolean; encodeKeys?: boolean } = {},
+  ): unknown {
+    return walkPiiPseudonymValue(
+      value,
+      0,
+      createPiiPseudonymWalkContext(),
+      mapString,
+      undefined,
+      false,
+      options.restoreKeys ?? false,
+      options.encodeKeys ?? false,
+    )
   }
 
   /** @throws {ElizaError} */
@@ -619,11 +642,11 @@ export effect function collectPiiPromptLeaves(
 export const collectPiiPromptLeavesOrThrow = thrown(collectPiiPromptLeaves)
 
 export effect function substitutePseudonymsInValue<T>(session: PseudonymSession, value: T) {
-  return try Effect.try({ try: () => mapPiiStrings(value, (text) => session.substituteText(text)) as T, catch: elizaErrorOrForeign })
+  return try Effect.try({ try: () => mapPiiStrings(value, (text) => session.substituteText(text), { encodeKeys: true }) as T, catch: elizaErrorOrForeign })
 }
 
 export effect function restorePseudonymsInValue<T>(session: PseudonymSession, value: T) {
-  return try Effect.try({ try: () => mapPiiStrings(value, (text) => session.restoreText(text)) as T, catch: elizaErrorOrForeign })
+  return try Effect.try({ try: () => mapPiiStrings(value, (text) => session.restoreText(text), { restoreKeys: true }) as T, catch: elizaErrorOrForeign })
 }
 
 export effect function learnPseudonyms(session: PseudonymSession, text: string) {
