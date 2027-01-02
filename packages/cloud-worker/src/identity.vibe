@@ -53,7 +53,7 @@ schema GoogleProfile { sub: string; email?: string; email_verified?: boolean; hd
 schema DeviceAuthorization { challenge: string; state: string; expectedAccountId?: string }
 schema DeviceExchange { code: string; verifier: string }
 schema SmsReceipt { status: string; to?: string; channel?: string; service_sid?: string }
-schema BlooioReceipt { id: string; channel_id: string; status: string; channel_type?: string; to?: string; direction?: string; dry_run?: boolean }
+schema BlooioReceipt { id: string; channel_id: string; status: string; channel_type?: string; to?: string; direction?: string; dry_run?: boolean; error?: Schema.Unknown }
 
 const flowCookie = "__Host-eliza-google"
 const backupFlowMarker = "password_backup"
@@ -319,11 +319,28 @@ function emailReady(env: IdentityEnv) {
   return Boolean((env.SIGN_IN_EMAIL || env.RESEND_API_KEY) && env.EMAIL_FROM && env.EMAIL_CODE_SECRET && env.EMAIL_CODE_SECRET.length >= 32)
 }
 
+function hasBlooioConfig(env: IdentityEnv) {
+  return Boolean(
+    env.BLOOIO_API_KEY &&
+    /^ch_[A-Za-z0-9_-]+$/.test(env.BLOOIO_SMS_CHANNEL_ID ?? "") &&
+    (env.EMAIL_CODE_SECRET?.length ?? 0) >= 32
+  )
+}
+
+function hasTwilioConfig(env: IdentityEnv) {
+  return Boolean(
+    env.TWILIO_ACCOUNT_SID &&
+    env.TWILIO_AUTH_TOKEN &&
+    env.TWILIO_VERIFY_SERVICE_SID &&
+    /^AC[a-fA-F0-9]{32}$/.test(env.TWILIO_ACCOUNT_SID) &&
+    /^VA[a-fA-F0-9]{32}$/.test(env.TWILIO_VERIFY_SERVICE_SID)
+  )
+}
+
 function smsTransport(env: IdentityEnv) {
-  if (env.BLOOIO_API_KEY || env.BLOOIO_SMS_CHANNEL_ID) {
-    return env.BLOOIO_API_KEY && /^ch_[A-Za-z0-9_-]+$/.test(env.BLOOIO_SMS_CHANNEL_ID ?? "") && (env.EMAIL_CODE_SECRET?.length ?? 0) >= 32 ? "blooio" : null
-  }
-  return env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN && env.TWILIO_VERIFY_SERVICE_SID ? "twilio" : null
+  if (hasBlooioConfig(env)) return "blooio" as const
+  if (hasTwilioConfig(env)) return "twilio" as const
+  return null
 }
 
 function smsReady(env: IdentityEnv) {
@@ -384,14 +401,18 @@ effect function sendBlooio(env: IdentityEnv, address: string, code: string, chal
   const receipt = Schema.decodeUnknownOption(BlooioReceipt)((response.json catch effect () => { throw new ProviderUnavailable() }))
   if (Option.isNone(receipt)) throw new ProviderUnavailable()
   const result = receipt.value
+  const status = result.status.trim().toLowerCase()
+  const channelType = result.channel_type?.trim().toLowerCase()
   if (!result.id || result.channel_id !== env.BLOOIO_SMS_CHANNEL_ID || result.dry_run === true ||
-      (result.channel_type !== undefined && result.channel_type !== "sms") ||
+      result.error != null || status === "failed" ||
+      (channelType !== undefined && channelType !== "sms") ||
       (result.to !== undefined && result.to !== address) || (result.direction !== undefined && result.direction !== "outbound") ||
-      !["queued", "pending", "sending", "sent", "delivered", "read"].includes(result.status)) throw new ProviderUnavailable()
+      !["queued", "pending", "sending", "sent", "delivered", "read"].includes(status)) throw new ProviderUnavailable()
 }
 
 effect function requestCode(env: IdentityEnv, db: Client, provider: Destination, address: string) {
-  const code = provider === "email" || smsTransport(env) === "blooio" ? try signInCode() : null
+  const transport = provider === "sms" ? smsTransport(env) : null
+  const code = provider === "email" || transport === "blooio" ? try signInCode() : null
   const secret = env.EMAIL_CODE_SECRET
   if (code !== null && (!secret || secret.length < 32)) throw new ProviderUnavailable()
   const hash = code !== null && secret ? try makeCodeHash(secret, provider === "sms" ? "sms:" + address : address, code) : null
@@ -407,15 +428,34 @@ effect function requestCode(env: IdentityEnv, db: Client, provider: Destination,
   `, [provider, address, challenge, hash, age])
   const pending = rows[0]
   if (!pending) throw new StorageUnavailable()
+  let expiresAt = pending.expires_at
+  effect function failoverToTwilio(failure: ProviderUnavailable | RateLimited) {
+    if (!hasTwilioConfig(env)) throw failure
+    const switched = try query<{ expires_at: Date }>(db, `
+      UPDATE cloud_code_challenges
+      SET code_hash = NULL, expires_at = now() + $4 * interval '1 second', tries = 0
+      WHERE provider = $1 AND destination = $2 AND challenge = $3 AND NOT consumed
+      RETURNING expires_at
+    `, [provider, address, challenge, age])
+    const updated = switched.rows[0]
+    if (!updated) throw new StorageUnavailable()
+    expiresAt = updated.expires_at
+    try twilio(env, address, null)
+  }
   effect {
     if (code === null) try twilio(env, address, null)
     else if (provider === "email") try sendEmail(env, address, code)
-    else try sendBlooio(env, address, code, challenge)
+    else {
+      sendBlooio(env, address, code, challenge) catch effect (failure) => match (failure) {
+        when ProviderUnavailable: try failoverToTwilio(failure);
+        when RateLimited: try failoverToTwilio(failure);
+      }
+    }
   } catch effect (failure) => {
     try query(db, "DELETE FROM cloud_code_challenges WHERE provider = $1 AND destination = $2 AND challenge = $3", [provider, address, challenge])
     throw failure
   }
-  return HttpServerResponse.setCookiesUnsafe(json(200, { ok: true, expiresAt: pending.expires_at, codeLength: 6 }),
+  return HttpServerResponse.setCookiesUnsafe(json(200, { ok: true, expiresAt, codeLength: 6 }),
     [cookieValue(codeCookie(provider), verifier, age)])
 }
 
@@ -424,7 +464,7 @@ effect function verifyCode(request: Request, env: IdentityEnv, db: Client, provi
   if (!verifier || !opaqueToken.test(verifier)) throw new Unauthorized()
   const challenge = try pkceChallenge(verifier)
   const secret = env.EMAIL_CODE_SECRET
-  const hash = secret ? try makeCodeHash(secret, provider === "sms" ? "sms:" + address : address, code) : null
+  const hash = secret && secret.length >= 32 ? try makeCodeHash(secret, provider === "sms" ? "sms:" + address : address, code) : null
   const attempt = try query<{ consumed: boolean; requires_twilio: boolean }>(db, `
     UPDATE cloud_code_challenges
     SET tries = tries + 1, consumed = COALESCE(code_hash = $4, false)
@@ -783,9 +823,9 @@ effect function handleIdentity(request: Request, env: IdentityEnv, db: Client, d
   return json(404, { error: "not_found" })
 }
 
-export function identityRequest(request: Request, env: IdentityEnv, db: Client, keys?: JWTVerifyGetKey, domain?: string): Promise<Response> {
+export function identityRequest(request: Request, env: IdentityEnv, db: Client, keys?: JWTVerifyGetKey, domain?: string, providerFetch?: typeof fetch): Promise<Response> {
   if (ownsPasswordBackupPath(new URL(request.url).pathname)) return passwordBackupRequest(request, env, db, keys)
-  return runPromise(Effect.provide(effect {
+  const served = effect {
     const response = handleIdentity(request, env, db, domain) catch effect (error) => match (error) {
       when InvalidRequest: json(400, { error: "invalid_request" });
       when Unauthorized: json(401, { error: "verification_failed" });
@@ -796,5 +836,9 @@ export function identityRequest(request: Request, env: IdentityEnv, db: Client, 
       when SecondFactorRequired: json(403, { error: "second_factor_required" });
     }
     return HttpServerResponse.toWeb(response)
-  }, services))
+  }
+  return runPromise(Effect.provide(
+    providerFetch === undefined ? served : Effect.provideService(served, FetchHttpClient.Fetch, providerFetch),
+    services,
+  ))
 }

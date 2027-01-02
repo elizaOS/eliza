@@ -8,7 +8,12 @@ import {
   type SecretBlooioCredential,
 } from "../gen/imessage.effect.vibe"
 import { blooioAuthorized, verifyBlooioBody } from "./blooio.egress.vibe"
-import { hasC0Control, IMessageUnavailable, type IMessageSendResult } from "./types.vibe"
+import {
+  hasC0Control,
+  IMessageUnavailable,
+  normalizeContactHandle,
+  type IMessageSendResult,
+} from "./types.vibe"
 
 export const BLOOIO_RECEIPT_CACHE_NAMESPACE = "imessage:blooio-receipt:v1"
 export const BLOOIO_RECEIPT_CLEANUP_TASK_NAME = "IMESSAGE_BLOOIO_RECEIPT_CLEANUP"
@@ -73,6 +78,9 @@ export function isAllowedBlooioMediaUrl(value: string): boolean {
 schema BlooioAttachmentObjectSchema {
   readonly url: string
   readonly name?: string | null
+  readonly media_type?: string | null
+  readonly size?: number | null
+  readonly caption?: string | null
 }
 
 schema BlooioAttachmentSchema = string | BlooioAttachmentObjectSchema
@@ -102,17 +110,31 @@ const BlooioEnvelopeSchema = Schema.fromJsonString(BlooioEnvelopePayloadSchema)
 schema BlooioSendReceiptSchema {
   readonly id?: string | null
   readonly message_id?: string | null
+  readonly status?: string | null
   readonly error?: Schema.Unknown
+  readonly error_message?: string | null
   readonly success?: boolean
 }
 
 schema BlooioChannelDataSchema {
   readonly channel_id: string
   readonly type: "blooio"
+  readonly phone_number?: string | null
+  readonly from_number?: string | null
+  readonly sender?: string | null
+  readonly number?: string | null
 }
 
 schema BlooioChannelSettingsSchema {
   readonly data: BlooioChannelDataSchema
+}
+
+export interface BlooioInboundAttachment {
+  readonly url: string
+  readonly name?: string
+  readonly mediaType?: string
+  readonly size?: number
+  readonly caption?: string
 }
 
 export interface BlooioInboundMessage {
@@ -124,7 +146,42 @@ export interface BlooioInboundMessage {
   readonly timestamp: number
   readonly isGroup: boolean
   readonly replyToMessageId?: string
-  readonly attachments: ReadonlyArray<{ readonly url: string; readonly name?: string }>
+  readonly attachments: ReadonlyArray<BlooioInboundAttachment>
+}
+
+function normalizeBlooioSender(value: string): string {
+  if (hasC0Control(value)) return ""
+  const trimmed = value.trim()
+  if (!trimmed) return ""
+  return normalizeContactHandle(trimmed) || trimmed
+}
+
+function cleanBlooioReason(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const cleaned = [...value]
+    .map((ch) => {
+      const code = ch.charCodeAt(0)
+      return code <= 0x1f || code === 0x7f ? " " : ch
+    })
+    .join("")
+    .replace(/\s+/g, " ")
+    .trim()
+  return cleaned || undefined
+}
+
+function formatBlooioError(error: unknown, fallback?: string | null): string | undefined {
+  const direct = cleanBlooioReason(error)
+  if (direct) return direct
+  if (error && typeof error === "object" && !Array.isArray(error)) {
+    const rec = error as Record<string, unknown>
+    const detail =
+      cleanBlooioReason(rec.message) ??
+      cleanBlooioReason(rec.error) ??
+      cleanBlooioReason(rec.reason) ??
+      cleanBlooioReason(rec.code)
+    if (detail) return detail
+  }
+  return cleanBlooioReason(fallback)
 }
 
 export effect function parseBlooioInboundEffect(
@@ -139,12 +196,25 @@ export effect function parseBlooioInboundEffect(
   const messageId = (data.message_id ?? data.id ?? "").trim()
   const sender = data.sender.trim()
   if (!messageId || !sender) return null
-  const attachments: Array<{ readonly url: string; readonly name?: string }> = []
+  const attachments: BlooioInboundAttachment[] = []
   for (const item of data.attachments ?? []) {
     const url = typeof item === "string" ? item : item.url
     const name = typeof item === "string" ? undefined : item.name?.trim() || undefined
+    const mediaType = typeof item === "string" ? undefined : item.media_type?.trim() || undefined
+    const size = typeof item === "string"
+      ? undefined
+      : typeof item.size === "number" && Number.isSafeInteger(item.size) && item.size >= 0
+        ? item.size
+        : undefined
+    const caption = typeof item === "string" ? undefined : item.caption?.trim() || undefined
     if (isAllowedBlooioMediaUrl(url)) {
-      attachments.push(name ? { url, name } : { url })
+      attachments.push({
+        url,
+        ...(name ? { name } : {}),
+        ...(mediaType ? { mediaType } : {}),
+        ...(size !== undefined ? { size } : {}),
+        ...(caption ? { caption } : {}),
+      })
     }
   }
   const text = data.text ?? ""
@@ -263,8 +333,15 @@ effect function executeBlooioHttp(request: HttpClientRequest.HttpClientRequest) 
 export effect function verifyBlooioChannelEffect(
   input: VerifyBlooioChannelInput,
 ): void!ElizaError {
+  const expectedChannelId = hasC0Control(input.channelId) ? "" : input.channelId.trim()
+  const expectedSender = normalizeBlooioSender(input.fromNumber)
+  if (!expectedChannelId || !expectedSender) {
+    throw new ElizaError("Blooio sender does not match the configured channel; review sender settings", {
+      code: "BLOOIO_CHANNEL_IDENTITY_MISMATCH",
+    })
+  }
   const baseUrl = (input.apiBaseUrl ?? BLOOIO_API_DEFAULT_BASE).replace(/\/+$/, "")
-  const url = `${baseUrl}/v4/channels/${encodeURIComponent(input.fromNumber)}/settings`
+  const url = `${baseUrl}/v4/channels/${encodeURIComponent(expectedChannelId)}/settings`
   const request = blooioAuthorized(HttpClientRequest.get(url), input.apiKey)
   const response = executeBlooioHttp(request) catch effect (cause) => {
     throw new ElizaError("Blooio channel verification failed; check connectivity and retry", {
@@ -285,7 +362,12 @@ export effect function verifyBlooioChannelEffect(
     })
   }
   const parsed = Schema.decodeUnknownEffect(BlooioChannelSettingsSchema)(payload) catch () => undefined
-  if (!parsed || parsed.data.channel_id.trim() !== input.channelId) {
+  const reportedSenders = parsed
+    ? [parsed.data.phone_number, parsed.data.from_number, parsed.data.sender, parsed.data.number]
+        .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+    : []
+  const senderMatches = reportedSenders.every((reported) => normalizeBlooioSender(reported) === expectedSender)
+  if (!parsed || parsed.data.channel_id.trim() !== expectedChannelId || !senderMatches) {
     throw new ElizaError("Blooio sender does not match the configured channel; review sender settings", {
       code: "BLOOIO_CHANNEL_IDENTITY_MISMATCH",
     })
@@ -339,6 +421,15 @@ export effect function sendBlooioMessageEffect(
   }
   const receipt = Schema.decodeUnknownEffect(BlooioSendReceiptSchema)(receiptBody) catch effect () => {
     throw new IMessageUnavailable({ stage: "delivery-unknown" })
+  }
+  const status = receipt.status?.trim().toLowerCase()
+  if (status === "failed") {
+    const reason = formatBlooioError(receipt.error, receipt.error_message)
+    return {
+      success: false,
+      chatId: input.to,
+      error: reason ? `Blooio API failed to deliver message: ${reason}` : "Blooio API failed to deliver message",
+    }
   }
   const id = (receipt.id ?? receipt.message_id ?? "").trim()
   if (
