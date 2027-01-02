@@ -756,6 +756,10 @@ export effect function connectIMessageAccount(runtime: IAgentRuntime, config: IM
           title: att.name ?? "Blooio attachment",
           url: att.url,
           source: "imessage",
+          ...(att.name ? { filename: att.name } : {}),
+          ...(att.mediaType ? { mimeType: att.mediaType, contentType: mimeToContentType(att.mediaType, null) } : {}),
+          ...(att.size !== undefined ? { size: att.size } : {}),
+          ...(att.caption ? { description: att.caption } : {}),
         }))
         try deliver({
           id: inbound.messageId,
@@ -1535,8 +1539,8 @@ export class IMessageService extends Service implements IIMessageService {
         return "ignored"
       }
       const media: Media[] = await Promise.all(
-        inbound.attachments.map(async ({ url, name }, index) => {
-          const mimeType = await detectMime({ filePath: name ?? url })
+        inbound.attachments.map(async ({ url, name, mediaType, size, caption }, index) => {
+          const mimeType = mediaType ?? (await detectMime({ filePath: name ?? url }))
           return {
             id: `${inbound.messageId}-${index}`,
             url,
@@ -1544,6 +1548,8 @@ export class IMessageService extends Service implements IIMessageService {
             title: name ?? "Blooio attachment",
             ...(name ? { filename: name } : {}),
             ...(mimeType ? { mimeType } : {}),
+            ...(size !== undefined ? { size } : {}),
+            ...(caption ? { description: caption } : {}),
             contentType: mimeToContentType(mimeType ?? null, null),
           }
         }),

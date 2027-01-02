@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest"
 import {
   actionToJsonSchema,
   AgentRuntime,
+  ElizaError,
   EventType,
   OWNER_EXCLUSIVE_DISCLOSURE_GATE,
   ServiceType,
@@ -49,6 +50,7 @@ import {
   MAX_MESSAGE_PREVIEW_CHARS,
   normalizeContactHandle,
   openChatDb,
+  parseBlooioInbound,
   parseChatsFromAppleScript,
   parseContactsOutput,
   parseIMessageContactId,
@@ -56,6 +58,7 @@ import {
   resolveBackfillRows,
   resolveHeartbeatIntervalMs,
   resolveIMessageAccount,
+  sendBlooioMessage,
   setNativeContactsBridge,
   shouldEnableIMessage,
   splitMessageForIMessage,
@@ -177,17 +180,36 @@ module node {
     return `t=${timestampSeconds},v1=${mac}`
   }
 
+  export function signBlooioMulti(secrets: readonly string[], rawBody: string, timestampSeconds: number): string {
+    const sigs = secrets.map(
+      (secret) => `v1=${createHmac("sha256", secret).update(`${timestampSeconds}.${rawBody}`).digest("hex")}`,
+    )
+    return `t=${timestampSeconds},${sigs.join(",")}`
+  }
+
+  export interface LoopbackBlooioResponse {
+    readonly status: number
+    readonly body: Record<string, unknown>
+  }
+
   export interface LoopbackBlooioServer {
     readonly baseUrl: string
+    readonly verifiedPaths: Array<string>
     readonly sentRequests: Array<{ readonly path: string; readonly auth: string; readonly idempotencyKey: string; readonly body: Record<string, unknown> }>
+    setSettingsResponse(response: LoopbackBlooioResponse | null): void
+    enqueueSendResponse(response: LoopbackBlooioResponse): void
     close(): Promise<void>
   }
 
   export async function startLoopbackBlooio(options: {
     readonly channelId: string
     readonly expectedToken: string
+    readonly fromNumber?: string
   }): Promise<LoopbackBlooioServer> {
+    const verifiedPaths: Array<string> = []
     const sentRequests: Array<{ readonly path: string; readonly auth: string; readonly idempotencyKey: string; readonly body: Record<string, unknown> }> = []
+    const queuedSendResponses: Array<LoopbackBlooioResponse> = []
+    let customSettingsResponse: LoopbackBlooioResponse | null = null
     let seq = 0
     const server: Server = createServer((req, res) => {
       const chunks: Buffer[] = []
@@ -201,8 +223,25 @@ module node {
         }
         const url = req.url ?? ""
         if (req.method === "GET" && url.startsWith("/v4/channels/") && url.endsWith("/settings")) {
+          verifiedPaths.push(url)
+          if (customSettingsResponse) {
+            res.writeHead(customSettingsResponse.status, { "content-type": "application/json" })
+            res.end(JSON.stringify(customSettingsResponse.body))
+            return
+          }
+          if (options.fromNumber && url === `/v4/channels/${encodeURIComponent(options.fromNumber)}/settings`) {
+            res.writeHead(409, { "content-type": "application/json" })
+            res.end(JSON.stringify({ error: "ambiguous_from" }))
+            return
+          }
           res.writeHead(200, { "content-type": "application/json" })
-          res.end(JSON.stringify({ data: { channel_id: options.channelId, type: "blooio" } }))
+          res.end(JSON.stringify({
+            data: {
+              channel_id: options.channelId,
+              type: "blooio",
+              ...(options.fromNumber ? { phone_number: options.fromNumber } : {}),
+            },
+          }))
           return
         }
         if (req.method === "POST" && (url === "/v4/messages" || url.startsWith("/v4/chats/"))) {
@@ -213,6 +252,12 @@ module node {
             idempotencyKey: String(req.headers["idempotency-key"] ?? ""),
             body: parsed,
           })
+          const queued = queuedSendResponses.shift()
+          if (queued) {
+            res.writeHead(queued.status, { "content-type": "application/json" })
+            res.end(JSON.stringify(queued.body))
+            return
+          }
           seq += 1
           res.writeHead(200, { "content-type": "application/json" })
           res.end(JSON.stringify({ message_id: `blooio-msg-${seq}`, success: true }))
@@ -227,7 +272,14 @@ module node {
     const port = typeof addr === "object" && addr ? addr.port : 0
     return {
       baseUrl: `http://127.0.0.1:${port}`,
+      verifiedPaths,
       sentRequests,
+      setSettingsResponse: (response) => {
+        customSettingsResponse = response
+      },
+      enqueueSendResponse: (response) => {
+        queuedSendResponses.push(response)
+      },
       close: () =>
         new Promise<void>((resolve) => {
           server.close(() => resolve())
@@ -245,6 +297,7 @@ import {
   pathExists,
   removeTempDir,
   signBlooio,
+  signBlooioMulti,
   startLoopbackBlooio,
   WebRequest,
   writeTempFile,
@@ -517,23 +570,54 @@ async function runNativeChatDbJourney(): Promise<void> {
 
 async function runBlooioLoopbackJourney(): Promise<void> {
   const secret = "whsec_test_secret_12345"
+  const staleSecret = "blooio-rotation-previous-secret"
   const channelId = "chan_imessage_primary"
+  const fromNumber = "+15550001111"
   const token = "blooio_live_token"
   const secretCredential = Redacted.make(Schema.decodeUnknownSync(Schemas.SecretBlooioCredential)(secret))
   const tokenCredential = Redacted.make(Schema.decodeUnknownSync(Schemas.SecretBlooioCredential)(token))
-  const server = await startLoopbackBlooio({ channelId, expectedToken: token })
+  const server = await startLoopbackBlooio({ channelId, expectedToken: token, fromNumber })
   try {
     await verifyBlooioChannel({
       apiKey: tokenCredential,
-      fromNumber: "+15550001111",
+      fromNumber: "+1 (555) 000-1111",
       channelId,
       apiBaseUrl: server.baseUrl,
     })
+    assert.deepStrictEqual(server.verifiedPaths, [`/v4/channels/${encodeURIComponent(channelId)}/settings`])
+    server.setSettingsResponse({
+      status: 200,
+      body: { data: { channel_id: channelId, type: "blooio", phone_number: "+15559998888" } },
+    })
+    const expectVerifyMismatch = async (candidate: { readonly fromNumber: string; readonly channelId: string }) => {
+      let code: string | undefined
+      try {
+        await verifyBlooioChannel({
+          apiKey: tokenCredential,
+          fromNumber: candidate.fromNumber,
+          channelId: candidate.channelId,
+          apiBaseUrl: server.baseUrl,
+        })
+      } catch (err) {
+        if (err instanceof ElizaError) code = err.code
+      }
+      assert.strictEqual(code, "BLOOIO_CHANNEL_IDENTITY_MISMATCH")
+    }
+    await expectVerifyMismatch({ fromNumber, channelId })
+    const pathsBeforeMalformed = server.verifiedPaths.length
+    await expectVerifyMismatch({ fromNumber: "+15550001111\r", channelId })
+    await expectVerifyMismatch({ fromNumber: "+1555000\x001111", channelId })
+    await expectVerifyMismatch({ fromNumber: "   ", channelId })
+    await expectVerifyMismatch({ fromNumber, channelId: `${channelId}\n` })
+    await expectVerifyMismatch({ fromNumber, channelId: `${channelId}\x00x` })
+    assert.strictEqual(server.verifiedPaths.length, pathsBeforeMalformed)
+    server.setSettingsResponse(null)
+
     const harness = makeRuntimeHarness({
       IMESSAGE_TRANSPORT: "blooio",
       IMESSAGE_BLOOIO_API_KEY: token,
       IMESSAGE_BLOOIO_WEBHOOK_SECRET: secret,
-      IMESSAGE_BLOOIO_FROM_NUMBER: "+15550001111",
+      IMESSAGE_BLOOIO_FROM_NUMBER: fromNumber,
       IMESSAGE_BLOOIO_CHANNEL_ID: channelId,
       IMESSAGE_DM_POLICY: "open",
       IMESSAGE_GROUP_POLICY: "open",
@@ -559,6 +643,10 @@ async function runBlooioLoopbackJourney(): Promise<void> {
       },
     })
     const validSig = signBlooio(secret, validBody, nowSec)
+    const rotatedSecondMatchSig = signBlooioMulti([staleSecret, secret], validBody, nowSec)
+    const rotatedFirstMatchSig = signBlooioMulti([secret, staleSecret], validBody, nowSec)
+    const rotatedMismatchSig = signBlooioMulti([staleSecret, "another-stale-secret"], validBody, nowSec)
+    const duplicateTimestampSig = `t=${nowSec},${validSig}`
     const foreignBody = JSON.stringify({
       id: "evt-2",
       type: "message.received",
@@ -566,10 +654,53 @@ async function runBlooioLoopbackJourney(): Promise<void> {
       data: { message_id: "bm-101", channel_id: "chan_other", sender: "+15552223333", text: "Wrong channel" },
     })
     assert.isTrue(verifyBlooioSignature(secretCredential, validSig, validBody, nowSec))
+    assert.isTrue(verifyBlooioSignature(secretCredential, rotatedSecondMatchSig, validBody, nowSec))
+    assert.isTrue(verifyBlooioSignature(secretCredential, rotatedFirstMatchSig, validBody, nowSec))
+    assert.isFalse(verifyBlooioSignature(secretCredential, rotatedMismatchSig, validBody, nowSec))
+    assert.isFalse(verifyBlooioSignature(secretCredential, duplicateTimestampSig, validBody, nowSec))
     assert.strictEqual(await service.handleBlooioWebhook(validBody, "t=1,v1=deadbeef"), "unauthorized")
     assert.strictEqual(await service.handleBlooioWebhook(foreignBody, signBlooio(secret, foreignBody, nowSec)), "ignored")
     assert.strictEqual(await service.handleBlooioWebhook(validBody, validSig), "accepted")
     assert.strictEqual(await service.handleBlooioWebhook(validBody, validSig), "ignored")
+
+    const richAttachmentBody = JSON.stringify({
+      id: "evt-rich-att",
+      type: "message.received",
+      created_at: nowSec,
+      data: {
+        message_id: "bm-rich-102",
+        channel_id: channelId,
+        sender: "+15552223333",
+        text: "",
+        attachments: [
+          {
+            url: "https://media.blooio.com/blob-42",
+            media_type: "image/heic",
+            size: 24576,
+            caption: "Lunch receipt",
+          },
+          "https://media.blooio.com/legacy.png",
+          {
+            url: "https://evil.example.com/blocked.jpg",
+            media_type: "image/jpeg",
+            size: 123,
+            caption: "Blocked",
+          },
+        ],
+      },
+    })
+    const parsedRich = parseBlooioInbound(richAttachmentBody, channelId)
+    assert.deepStrictEqual(parsedRich?.attachments, [
+      {
+        url: "https://media.blooio.com/blob-42",
+        mediaType: "image/heic",
+        size: 24576,
+        caption: "Lunch receipt",
+      },
+      { url: "https://media.blooio.com/legacy.png" },
+    ])
+    const richRotatedSig = signBlooioMulti([staleSecret, secret], richAttachmentBody, nowSec)
+    assert.strictEqual(await service.handleBlooioWebhook(richAttachmentBody, richRotatedSig), "accepted")
 
     const futureKey = blooioReceiptCacheKey(channelId, "bm-future")
     await harness.runtime.setCache(futureKey, { version: 2, acceptedAt: 0 })
@@ -580,9 +711,15 @@ async function runBlooioLoopbackJourney(): Promise<void> {
       data: { message_id: "bm-future", channel_id: channelId, sender: "+15552223333", text: "Future receipt" },
     })
     assert.strictEqual(await service.handleBlooioWebhook(futureBody, signBlooio(secret, futureBody, nowSec)), "ignored")
-    assert.strictEqual(harness.memories.length, 1)
+    assert.strictEqual(harness.memories.length, 2)
     assert.strictEqual(harness.memories[0].content.attachments?.length, 1)
     assert.strictEqual(harness.memories[0].content.attachments?.[0]?.url, "https://media.blooio.com/photo.jpg")
+    const richAttachment = harness.memories[1].content.attachments?.[0]
+    assert.strictEqual(richAttachment?.url, "https://media.blooio.com/blob-42")
+    assert.strictEqual(richAttachment?.mimeType, "image/heic")
+    assert.strictEqual(richAttachment?.contentType, "image")
+    assert.strictEqual(richAttachment?.size, 24576)
+    assert.strictEqual(richAttachment?.description, "Lunch receipt")
 
     const sendOk = await service.sendMessage("+15552223333", "Reply via Blooio", { idempotencyKey: "k-1" })
     const sendMediaBlocked = await service.sendMessage("+15552223333", "With file", { mediaUrl: "/tmp/file.png" })
@@ -590,6 +727,61 @@ async function runBlooioLoopbackJourney(): Promise<void> {
     assert.strictEqual(sendOk.messageId, "blooio-msg-1")
     assert.strictEqual(server.sentRequests[0].idempotencyKey, "k-1-0")
     assert.strictEqual(sendMediaBlocked.success, false)
+
+    server.enqueueSendResponse({
+      status: 201,
+      body: { id: "msg_fail_str", status: "failed", error: "Recipient opted out" },
+    })
+    const sendFailedString = await service.sendMessage("+15552223333", "Failed string reason")
+    assert.strictEqual(sendFailedString.success, false)
+    assert.isUndefined(sendFailedString.messageId)
+    assert.deepStrictEqual(sendFailedString.messageIds, [])
+    assert.include(sendFailedString.error ?? "", "Recipient opted out")
+    assert.notInclude(sendFailedString.error ?? "", "delivery-unknown")
+
+    server.enqueueSendResponse({
+      status: 201,
+      body: { id: "msg_fail_obj", status: "failed", error: { code: "BILLING_PAUSED", message: "Billing paused" } },
+    })
+    const sendFailedObj = await sendBlooioMessage({
+      apiKey: tokenCredential,
+      from: channelId,
+      to: "+15552223333",
+      text: "Failed object reason",
+      apiBaseUrl: server.baseUrl,
+    })
+    assert.strictEqual(sendFailedObj.success, false)
+    assert.isUndefined(sendFailedObj.messageId)
+    assert.include(sendFailedObj.error ?? "", "Billing paused")
+
+    server.enqueueSendResponse({
+      status: 201,
+      body: { id: "msg_fail_bare", status: "failed" },
+    })
+    const sendFailedBare = await sendBlooioMessage({
+      apiKey: tokenCredential,
+      from: channelId,
+      to: "+15552223333",
+      text: "Failed bare reason",
+      apiBaseUrl: server.baseUrl,
+    })
+    assert.strictEqual(sendFailedBare.success, false)
+    assert.isUndefined(sendFailedBare.messageId)
+    assert.strictEqual(sendFailedBare.error, "Blooio API failed to deliver message")
+
+    server.enqueueSendResponse({
+      status: 201,
+      body: { id: "msg_queued_201", status: "queued" },
+    })
+    const sendQueued201 = await sendBlooioMessage({
+      apiKey: tokenCredential,
+      from: channelId,
+      to: "+15552223333",
+      text: "Queued 201",
+      apiBaseUrl: server.baseUrl,
+    })
+    assert.strictEqual(sendQueued201.success, true)
+    assert.strictEqual(sendQueued201.messageId, "msg_queued_201")
 
     const webResp = await handleBlooioRequest(
       harness.runtime,

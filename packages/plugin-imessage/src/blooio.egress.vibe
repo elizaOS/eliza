@@ -9,11 +9,20 @@ module node {
   import { declassifyToBlooioSignature, type SecretBlooioCredential } from "../gen/imessage.effect.vibe"
   export function verifyBlooioBody(secret: Redacted.Redacted<SecretBlooioCredential>, signature: string, raw: string, nowSeconds: number): boolean {
     const parts = signature.split(",").map(item => item.trim())
-    const time = parts.find(item => /^t=\d+$/.test(item))?.slice(2)
-    const mac = parts.find(item => /^v1=[a-f\d]{64}$/i.test(item))?.slice(3)
-    const timestamp = Number(time)
-    if (!mac || !Number.isSafeInteger(timestamp) || Math.abs(nowSeconds - timestamp) > 300) return false
-    return timingSafeEqual(Buffer.from(mac, "hex"), createHmac("sha256", declassifyToBlooioSignature(Redacted.value(secret))).update(`${timestamp}.${raw}`).digest())
+    const timeParts = parts.filter(item => item.startsWith("t="))
+    const macs = parts.filter(item => /^v1=[a-f\d]{64}$/i.test(item)).map(item => item.slice(3))
+    if (timeParts.length !== 1 || !/^t=\d+$/.test(timeParts[0]) || macs.length === 0) return false
+    const timestamp = Number(timeParts[0].slice(2))
+    if (!Number.isSafeInteger(timestamp) || Math.abs(nowSeconds - timestamp) > 300) return false
+    const expected = createHmac("sha256", declassifyToBlooioSignature(Redacted.value(secret))).update(`${timestamp}.${raw}`).digest()
+    let matched = false
+    for (const mac of macs) {
+      const candidate = Buffer.from(mac, "hex")
+      if (candidate.length === expected.length && timingSafeEqual(candidate, expected)) {
+        matched = true
+      }
+    }
+    return matched
   }
 }
 export { verifyBlooioBody } from node

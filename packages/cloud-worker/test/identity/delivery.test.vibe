@@ -1,12 +1,62 @@
-// spec/cloud/identity/codeChallenges.md, "A challenge sends one code, only to an email address or to a phone in a country the deployment allows"; spec/cloud/deployment.md, "An instance starts only for an accepted profile, on its environment's own readable database, seeded only in staging, with loopback delivery only on PGlite"
+// spec/cloud/identity/codeChallenges.md, "A challenge sends one code, only to an email address or to a phone in a country the deployment allows"; spec/cloud/deployment.md, "An instance starts only for an accepted profile, on its environment's own readable database, seeded only in staging, with loopback delivery only on PGlite"; spec/cloud/index.md, "Story: Sign in to the Cloud"
 import { assert, describe, it } from "@effect/vitest"
 import type { Refused } from "../../src/http/refusal.vibe"
+import { identityRequest, type IdentityEnv } from "../../src/identity.vibe"
 import { deliverMail } from "../../src/providers/mail.vibe"
 import { deliverSms } from "../../src/providers/sms.vibe"
 import { check, testCloud, type Answer, type ProfileEdit } from "../support/cloud.vibe"
 import type { FakeRequest } from "../support/fakes.ts"
 import { callCloud } from "../support/http.ts"
 import { mountDeliveryProviders, externalAddress, latestCode } from "../support/inbox.ts"
+import { openBackupDatabase, webRequest } from "../support/password-backup.ts"
+
+module node {
+  export interface SmsProviderReply {
+    readonly status: number
+    readonly body: Record<string, unknown>
+  }
+
+  export interface SmsProviderCall {
+    readonly provider: "blooio" | "twilio"
+    readonly path: string
+    readonly body: string
+    readonly json?: Record<string, unknown>
+  }
+
+  /** @throws {never} */
+  export function makeSmsProviderFetch(
+    onCall: (call: SmsProviderCall) => SmsProviderReply | Promise<SmsProviderReply> | "network-error",
+  ): typeof fetch {
+    return async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      if (url.hostname !== "api.blooio.com" && url.hostname !== "verify.twilio.com") {
+        throw new Error(`unexpected host ${url.hostname}`)
+      }
+      const req = new Request(input, init)
+      const body = await req.text()
+      let json: Record<string, unknown> | undefined
+      if (url.hostname === "api.blooio.com") {
+        try {
+          json = JSON.parse(body) as Record<string, unknown>
+        } catch {
+          json = undefined
+        }
+      }
+      const outcome = await onCall({
+        provider: url.hostname === "api.blooio.com" ? "blooio" : "twilio",
+        path: url.pathname,
+        body,
+        json,
+      })
+      if (outcome === "network-error") {
+        throw new Error("simulated provider network error")
+      }
+      return Response.json(outcome.body, { status: outcome.status })
+    }
+  }
+}
+
+import { makeSmsProviderFetch, type SmsProviderCall } from node
 
 effect function refusalOf(sent: void!Refused) {
   return sent catch (failure) => failure.refusal.code
@@ -90,6 +140,238 @@ describe("WP1 Identity: mail and SMS delivery", () => {
     try check(() => assert.deepStrictEqual(
       [local.status, remote === undefined ? "404 not_found" : refusal(remote), refusal(closed)],
       [200, "404 not_found", "404 not_found"]
+    ))
+  }))
+
+  it.live("Browser SMS falls back from incomplete or failing Blooio to Twilio Verify without DB mismatch (spec/cloud/index.md, \"Story: Sign in to the Cloud\")", () => scoped(effect {
+    const { db } = try acquireRelease(tryPromise(() => openBackupDatabase()), (fixture) => promise(() => fixture.close()))
+    const webOrigin = "https://sms-failover.example.test"
+    const apiOrigin = "https://api.sms-failover.example.test"
+    const twilioAccountSid = "AC" + "1".repeat(32)
+    const twilioServiceSid = "VA" + "2".repeat(32)
+    const twilioAuthToken = "test-twilio-auth-token"
+    const blooioChannelId = "ch_sms_primary"
+    const blooioApiKey = "test-blooio-api-key"
+    const codeSecret = "s".repeat(32)
+    const twilioVerifyCode = "741852"
+
+    const baseEnv: IdentityEnv = {
+      PUBLIC_API_ORIGIN: apiOrigin,
+      WEB_ORIGIN: webOrigin,
+      SMS_ALLOWED_COUNTRY_CODES: "+1",
+      SMS_HOURLY_BUDGET: "100",
+    }
+    const twilioEnv: IdentityEnv = {
+      ...baseEnv,
+      TWILIO_ACCOUNT_SID: twilioAccountSid,
+      TWILIO_AUTH_TOKEN: twilioAuthToken,
+      TWILIO_VERIFY_SERVICE_SID: twilioServiceSid,
+    }
+    const bothEnv: IdentityEnv = {
+      ...twilioEnv,
+      EMAIL_CODE_SECRET: codeSecret,
+      BLOOIO_API_KEY: blooioApiKey,
+      BLOOIO_SMS_CHANNEL_ID: blooioChannelId,
+    }
+    const blooioOnlyEnv: IdentityEnv = {
+      ...baseEnv,
+      EMAIL_CODE_SECRET: codeSecret,
+      BLOOIO_API_KEY: blooioApiKey,
+      BLOOIO_SMS_CHANNEL_ID: blooioChannelId,
+    }
+
+    const calls: Array<SmsProviderCall> = []
+    let blooioMode: "queued" | "failed-201" | "wrong-channel-type" | "http-500" | "http-429" | "network-error" = "queued"
+    let twilioSendFail = false
+    let blooioSentCode = ""
+
+    const providerFetch = makeSmsProviderFetch((call) => {
+      calls.push(call)
+      if (call.provider === "blooio") {
+        const text = typeof call.json?.text === "string" ? call.json.text : ""
+        const to = typeof call.json?.to === "string" ? call.json.to : ""
+        blooioSentCode = /\b(\d{6})\b/.exec(text)?.[1] ?? ""
+        if (blooioMode === "network-error") return "network-error"
+        if (blooioMode === "http-500") return { status: 500, body: { error: "upstream_down" } }
+        if (blooioMode === "http-429") return { status: 429, body: { error: "rate_limited" } }
+        if (blooioMode === "failed-201") {
+          return {
+            status: 201,
+            body: {
+              id: "msg_failed_201",
+              channel_id: blooioChannelId,
+              channel_type: "sms",
+              status: "failed",
+              to,
+              direction: "outbound",
+              error: "billing_paused",
+            },
+          }
+        }
+        if (blooioMode === "wrong-channel-type") {
+          return {
+            status: 201,
+            body: {
+              id: "msg_wrong_type",
+              channel_id: blooioChannelId,
+              channel_type: "voice",
+              status: "queued",
+              to,
+              direction: "outbound",
+            },
+          }
+        }
+        return {
+          status: 201,
+          body: {
+            id: "msg_ok_201",
+            channel_id: blooioChannelId,
+            channel_type: "sms",
+            status: "queued",
+            to,
+            direction: "outbound",
+          },
+        }
+      }
+      const form = new URLSearchParams(call.body)
+      const to = form.get("To") ?? ""
+      if (call.path.endsWith("/Verifications")) {
+        if (twilioSendFail) return { status: 503, body: { message: "twilio_unavailable" } }
+        return {
+          status: 201,
+          body: { status: "pending", to, channel: "sms", service_sid: twilioServiceSid },
+        }
+      }
+      const submitted = form.get("Code") ?? ""
+      const approved = submitted === twilioVerifyCode
+      return {
+        status: 200,
+        body: { status: approved ? "approved" : "pending", to, channel: "sms", service_sid: twilioServiceSid },
+      }
+    })
+
+    const getProviders = (env: IdentityEnv) =>
+      tryPromise(() => identityRequest(webRequest(apiOrigin + "/api/auth/providers", { method: "GET" }), env, db, undefined, undefined, providerFetch))
+    const postAuth = (env: IdentityEnv, path: string, body: object, ip: string, cookie?: string) =>
+      tryPromise(() => identityRequest(webRequest(apiOrigin + path, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: webOrigin,
+          "cf-connecting-ip": ip,
+          ...(cookie ? { cookie } : {}),
+        },
+        body: JSON.stringify(body),
+      }), env, db, undefined, undefined, providerFetch))
+    const smsCookie = (res: Response) =>
+      res.headers.getSetCookie().find((c) => c.startsWith("__Host-eliza-code-sms="))?.split(";")[0] ?? ""
+    const hasSessionCookie = (res: Response) =>
+      res.headers.getSetCookie().some((c) => c.startsWith("__Host-eliza-session=eliza_session_"))
+    const challengeHash = (phone: string) =>
+      tryPromise(() => db.query<{ code_hash: string | null }>("SELECT code_hash FROM cloud_code_challenges WHERE provider = 'sms' AND destination = $1", [phone]))
+
+    const incompleteBlooioWithTwilio: IdentityEnv = { ...twilioEnv, BLOOIO_API_KEY: blooioApiKey }
+    const shortSecretBlooioWithTwilio: IdentityEnv = { ...twilioEnv, BLOOIO_API_KEY: blooioApiKey, BLOOIO_SMS_CHANNEL_ID: blooioChannelId, EMAIL_CODE_SECRET: "too-short" }
+    const incompleteBoth: IdentityEnv = { ...baseEnv, BLOOIO_API_KEY: blooioApiKey, TWILIO_ACCOUNT_SID: "bad", TWILIO_AUTH_TOKEN: twilioAuthToken, TWILIO_VERIFY_SERVICE_SID: twilioServiceSid }
+
+    effect function providerFlags(env: IdentityEnv) {
+      const res = try getProviders(env)
+      return (try tryPromise(() => res.json())) as { sms: boolean }
+    }
+
+    const pIncompleteWithTwilio = try providerFlags(incompleteBlooioWithTwilio)
+    const pShortSecretWithTwilio = try providerFlags(shortSecretBlooioWithTwilio)
+    const pIncompleteBoth = try providerFlags(incompleteBoth)
+    const sendUnavailable = try postAuth(incompleteBoth, "/api/auth/sms/send", { phone: "+15555550100" }, "10.0.0.1")
+
+    const fallbackPhone = "+15555550101"
+    const fallbackSend = try postAuth(incompleteBlooioWithTwilio, "/api/auth/sms/send", { phone: fallbackPhone }, "10.0.0.2")
+    const fallbackRow = (try challengeHash(fallbackPhone)).rows[0]
+    const fallbackVerify = try postAuth(incompleteBlooioWithTwilio, "/api/auth/sms/verify", { phone: fallbackPhone, code: twilioVerifyCode }, "10.0.0.2", smsCookie(fallbackSend))
+
+    const blooioPhone = "+15555550102"
+    blooioMode = "queued"
+    const blooioCallsBefore = calls.length
+    const blooioSend = try postAuth(bothEnv, "/api/auth/sms/send", { phone: blooioPhone }, "10.0.0.3")
+    const blooioRow = (try challengeHash(blooioPhone)).rows[0]
+    const blooioWrong = try postAuth(bothEnv, "/api/auth/sms/verify", { phone: blooioPhone, code: blooioSentCode === "000000" ? "111111" : "000000" }, "10.0.0.3", smsCookie(blooioSend))
+    const blooioVerify = try postAuth(bothEnv, "/api/auth/sms/verify", { phone: blooioPhone, code: blooioSentCode }, "10.0.0.3", smsCookie(blooioSend))
+    const blooioOnlyTwilioHits = calls.slice(blooioCallsBefore).filter((c) => c.provider === "twilio").length
+
+    effect function failoverCheck(
+      mode: "failed-201" | "wrong-channel-type" | "http-500" | "http-429" | "network-error",
+      phone: string,
+      ip: string,
+    ) {
+      blooioMode = mode
+      const startIdx = calls.length
+      const sent = try postAuth(bothEnv, "/api/auth/sms/send", { phone }, ip)
+      const row = (try challengeHash(phone)).rows[0]
+      const cookie = smsCookie(sent)
+      const wrong = try postAuth(bothEnv, "/api/auth/sms/verify", { phone, code: "000000" }, ip, cookie)
+      const verified = try postAuth(bothEnv, "/api/auth/sms/verify", { phone, code: twilioVerifyCode }, ip, cookie)
+      const replayed = try postAuth(bothEnv, "/api/auth/sms/verify", { phone, code: twilioVerifyCode }, ip, cookie)
+      const trace = calls.slice(startIdx).map((c) => c.provider)
+      return {
+        sent: sent.status,
+        hashNull: row !== undefined && row.code_hash === null,
+        wrong: wrong.status,
+        verified: [verified.status, hasSessionCookie(verified)],
+        replayed: replayed.status,
+        trace,
+      }
+    }
+
+    const failover201 = try failoverCheck("failed-201", "+15555550103", "10.0.0.4")
+    const failoverWrongType = try failoverCheck("wrong-channel-type", "+15555550110", "10.0.0.11")
+    const failover500 = try failoverCheck("http-500", "+15555550104", "10.0.0.5")
+    const failover429 = try failoverCheck("http-429", "+15555550105", "10.0.0.6")
+    const failoverNet = try failoverCheck("network-error", "+15555550106", "10.0.0.7")
+
+    blooioMode = "http-500"
+    twilioSendFail = true
+    const bothDownPhone = "+15555550107"
+    const bothDown = try postAuth(bothEnv, "/api/auth/sms/send", { phone: bothDownPhone }, "10.0.0.8")
+    const bothDownRows = (try challengeHash(bothDownPhone)).rows.length
+    twilioSendFail = false
+
+    blooioMode = "failed-201"
+    const soleFailedPhone = "+15555550108"
+    const soleFailed = try postAuth(blooioOnlyEnv, "/api/auth/sms/send", { phone: soleFailedPhone }, "10.0.0.9")
+    const soleFailedRows = (try challengeHash(soleFailedPhone)).rows.length
+
+    blooioMode = "http-429"
+    const soleRateLimitedPhone = "+15555550109"
+    const soleRateLimited = try postAuth(blooioOnlyEnv, "/api/auth/sms/send", { phone: soleRateLimitedPhone }, "10.0.0.10")
+    const soleRateLimitedRows = (try challengeHash(soleRateLimitedPhone)).rows.length
+
+    try check(() => assert.deepStrictEqual(
+      {
+        providers: [pIncompleteWithTwilio.sms, pShortSecretWithTwilio.sms, pIncompleteBoth.sms, sendUnavailable.status],
+        fallback: [fallbackSend.status, fallbackRow?.code_hash, fallbackVerify.status, hasSessionCookie(fallbackVerify)],
+        blooioPrimary: [blooioSend.status, typeof blooioRow?.code_hash === "string", blooioWrong.status, blooioVerify.status, hasSessionCookie(blooioVerify), blooioOnlyTwilioHits],
+        failover201,
+        failoverWrongType,
+        failover500,
+        failover429,
+        failoverNet,
+        bothDown: [bothDown.status, bothDownRows],
+        soleFailed: [soleFailed.status, soleFailedRows],
+        soleRateLimited: [soleRateLimited.status, soleRateLimitedRows],
+      },
+      {
+        providers: [true, true, false, 503],
+        fallback: [200, null, 200, true],
+        blooioPrimary: [200, true, 401, 200, true, 0],
+        failover201: { sent: 200, hashNull: true, wrong: 401, verified: [200, true], replayed: 401, trace: ["blooio", "twilio", "twilio", "twilio"] },
+        failoverWrongType: { sent: 200, hashNull: true, wrong: 401, verified: [200, true], replayed: 401, trace: ["blooio", "twilio", "twilio", "twilio"] },
+        failover500: { sent: 200, hashNull: true, wrong: 401, verified: [200, true], replayed: 401, trace: ["blooio", "twilio", "twilio", "twilio"] },
+        failover429: { sent: 200, hashNull: true, wrong: 401, verified: [200, true], replayed: 401, trace: ["blooio", "twilio", "twilio", "twilio"] },
+        failoverNet: { sent: 200, hashNull: true, wrong: 401, verified: [200, true], replayed: 401, trace: ["blooio", "twilio", "twilio", "twilio"] },
+        bothDown: [503, 0],
+        soleFailed: [503, 0],
+        soleRateLimited: [429, 0],
+      }
     ))
   }))
 })

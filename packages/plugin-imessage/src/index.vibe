@@ -68,6 +68,7 @@ export {
   verifyBlooioChannelEffect,
   verifyBlooioSignature,
   type BlooioDispatchReceipt,
+  type BlooioInboundAttachment,
   type BlooioInboundMessage,
   type BlooioReceiptState,
   type SendBlooioMessageInput,
